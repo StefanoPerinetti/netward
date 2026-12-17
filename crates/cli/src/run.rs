@@ -1,11 +1,94 @@
 use crate::args::Args;
+use crate::output;
+use crate::ports_arg::parse_ports;
 use anyhow::bail;
-use rustscan_core::target::parse_targets;
+use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
+use rustscan_core::{
+    config::ScanConfig,
+    fetcher::Fetcher,
+    fetchers::{hostname::HostnameFetcher, ping::PingFetcher, ports::PortsFetcher},
+    result::ScanEvent,
+    scanner::start_scan,
+    target::parse_targets,
+};
 use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Instant;
 
 /// Esegue la scansione e ritorna il codice di uscita.
-pub async fn run(_args: Args) -> anyhow::Result<i32> {
-    todo!()
+/// 0 se completata; 130 se interrotta con Ctrl-C, in quel caso vengono
+/// comunque stampati i risultati parziali raccolti fino alla cancellazione.
+pub async fn run(args: Args) -> anyhow::Result<i32> {
+    let targets = resolve_targets(&args)?;
+    let ports = parse_ports(&args.ports)?;
+    // Il formato di export viene risolto prima di avviare la scansione:
+    // estensione sconosciuta e nessun --format devono fallire subito.
+    let export_format = match &args.output {
+        Some(path) => Some(output::detect_format(path, args.format)?),
+        None => None,
+    };
+    let config = ScanConfig {
+        max_concurrency: args.threads,
+        timeout_ms: args.timeout,
+        ports,
+        ..ScanConfig::default()
+    };
+    // Il ping deve essere sempre il primo fetcher (vedi SPEC).
+    let fetchers: Vec<Arc<dyn Fetcher>> = vec![
+        Arc::new(PingFetcher),
+        Arc::new(HostnameFetcher),
+        Arc::new(PortsFetcher),
+    ];
+
+    let total = targets.len();
+    let mut handle = start_scan(targets, config, fetchers);
+    let progress = build_progress(total, args.quiet);
+    let started = Instant::now();
+
+    let mut results = Vec::new();
+    let mut cancelled = false;
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c(), if !cancelled => {
+                cancelled = true;
+                eprintln!("Ctrl-C: cancellazione in corso...");
+                handle.cancel.cancel();
+            }
+            event = handle.events.recv() => match event {
+                Some(ScanEvent::HostDone(result)) => results.push(result),
+                Some(ScanEvent::Progress { done, .. }) => progress.set_position(done as u64),
+                Some(ScanEvent::Finished) | None => break,
+                Some(_) => {}
+            }
+        }
+    }
+    progress.finish_and_clear();
+
+    results.sort_by_key(|result| result.ip);
+    output::print_table(&results, args.show_dead);
+    output::print_summary(&results, started.elapsed());
+    // Il file di output viene creato solo ora, a scansione finita o
+    // interrotta; contiene tutti gli host (vivi e morti) ordinati per IP.
+    if let (Some(path), Some(format)) = (&args.output, export_format) {
+        output::save_results(&results, format, path)?;
+    }
+    Ok(i32::from(cancelled))
+}
+
+/// Crea la barra di avanzamento su stderr; nascosta se `quiet` e true.
+fn build_progress(total: usize, quiet: bool) -> ProgressBar {
+    let target = if quiet {
+        ProgressDrawTarget::hidden()
+    } else {
+        ProgressDrawTarget::stderr()
+    };
+    let progress = ProgressBar::with_draw_target(Some(total as u64), target);
+    let style = ProgressStyle::default_bar()
+        .template("{spinner:.green} [{bar:.cyan/blue}] {pos}/{len} host ({elapsed_precise})");
+    if let Ok(style) = style {
+        progress.set_style(style);
+    }
+    progress
 }
 
 /// Risolve i target della scansione: concatena il target posizionale con
@@ -122,6 +205,67 @@ mod tests {
         assert!(
             err.to_string().contains("specificare un target o --file"),
             "messaggio: {err}"
+        );
+    }
+
+    /// Args completa per la scansione di un singolo host in modalita quiet.
+    fn args_for(target: &str) -> Args {
+        Args {
+            target: Some(target.to_string()),
+            file: None,
+            ports: "22,80,443".to_string(),
+            timeout: 500,
+            threads: 4,
+            output: None,
+            format: None,
+            show_dead: false,
+            quiet: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn scansione_di_localhost_riesce() {
+        let code = run(args_for("127.0.0.1"))
+            .await
+            .expect("la scansione non deve fallire");
+        assert_eq!(code, 0, "scansione completata senza cancellazione");
+    }
+
+    /// Args completa con file di output in formato dedotto dall'estensione.
+    fn args_for_output(target: &str, output: &Path) -> Args {
+        Args {
+            output: Some(output.to_path_buf()),
+            ..args_for(target)
+        }
+    }
+
+    #[tokio::test]
+    async fn scansione_con_output_scrive_il_file_csv() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("risultati.csv");
+        let code = run(args_for_output("127.0.0.1", &path))
+            .await
+            .expect("la scansione non deve fallire");
+        assert_eq!(code, 0);
+        let content = std::fs::read_to_string(&path).expect("file creato a scansione finita");
+        assert!(
+            content.starts_with("ip,alive,rtt_ms,hostname,open_ports\n"),
+            "intestazione CSV: {content}"
+        );
+        assert!(content.contains("127.0.0.1"), "host presente: {content}");
+    }
+
+    #[tokio::test]
+    async fn output_con_estensione_sconosciuta_errore_prima_della_scansione() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("risultati.xyz");
+        let err = run(args_for_output("127.0.0.1", &path))
+            .await
+            .expect_err("estensione sconosciuta senza --format");
+        assert!(err.to_string().contains("--format"), "messaggio: {err}");
+        assert!(
+            !path.exists(),
+            "il file non deve essere creato se il formato non e valido"
         );
     }
 }

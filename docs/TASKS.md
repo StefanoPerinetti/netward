@@ -8,5 +8,6 @@
 - [x] T1.5 scanner.rs
 - [x] T1.6 export.rs
 - [x] T2.1 CLI con clap
-- [ ] T2.2 Progress bar e tabella
+- [x] T2.2 Progress bar e tabella
+- [x] T2.3 Export su file (--output, formato da estensione o --format)
 - [ ] T3.x GUI egui
