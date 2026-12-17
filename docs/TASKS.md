@@ -10,4 +10,5 @@
 - [x] T2.1 CLI con clap
 - [x] T2.2 Progress bar e tabella
 - [x] T2.3 Export su file (--output, formato da estensione o --format)
+- [x] T2.4 Test di integrazione CLI (assert_cmd, solo 127.0.0.1)
 - [ ] T3.x GUI egui
