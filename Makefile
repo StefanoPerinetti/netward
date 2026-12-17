@@ -10,3 +10,6 @@ lint:
 
 test:
 	cargo test --workspace
+
+fix:
+	cargo fmt --all

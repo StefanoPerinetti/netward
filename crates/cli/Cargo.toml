@@ -1,0 +1,21 @@
+[package]
+name = "rustscan-cli"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "rustscan-ip"
+path = "src/main.rs"
+
+[dependencies]
+rustscan-core = { path = "../core" }
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+indicatif = "0.17"
+comfy-table = "7"
+anyhow = "1"
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"

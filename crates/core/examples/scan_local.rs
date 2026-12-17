@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let input = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.0/30".to_string());
+    let input = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "127.0.0.0/30".to_string());
     let targets = parse_targets(&input)?;
     println!("Target: {} indirizzi", targets.len());
 

@@ -17,6 +17,9 @@ Leggi sempre docs/SPEC.md e docs/TASKS.md prima di iniziare.
 10. Prima di dichiarare finito esegui `make check`. Se fallisce, correggi.
     Dopo 5 tentativi falliti fermati e riporta l'errore completo.
 11. Se non conosci con certezza l'API di un crate, dillo: non inventarla.
+12. Nella Fase 2 puoi modificare solo crates/cli/**. Il crate core e congelato:
+    se serve un cambio in core, fermati e chiedi.
+13. Output utile (tabella, risultati) su stdout; barra di avanzamento, log ed errori su stderr.
 
 ## Stile
 - Preferisci tipi posseduti e Arc a riferimenti con lifetime espliciti.
