@@ -1,0 +1,12 @@
+# TASKS
+- [x] T0.1 Setup workspace e make check
+- [x] T0.2 Scheletro tipi e trait
+- [x] T1.1 target.rs
+- [x] T1.2 fetchers/ping.rs
+- [x] T1.3 fetchers/hostname.rs
+- [x] T1.4 fetchers/ports.rs
+- [x] T1.5 scanner.rs
+- [x] T1.6 export.rs
+- [ ] T2.1 CLI con clap
+- [ ] T2.2 Progress bar e tabella
+- [ ] T3.x GUI egui

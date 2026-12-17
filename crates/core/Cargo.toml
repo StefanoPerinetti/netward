@@ -1,0 +1,20 @@
+[package]
+name = "rustscan-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+async-trait = "0.1"
+thiserror = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1"
+ipnet = "2"
+socket2 = { version = "0.5", features = ["all"] }
+hickory-resolver = "0.24"
+tracing = "0.1"
+
+[dev-dependencies]
+proptest = "1"

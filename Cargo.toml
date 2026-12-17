@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/core"]
+# Aggiungere "crates/cli" in Fase 2 e "crates/gui" in Fase 3
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
