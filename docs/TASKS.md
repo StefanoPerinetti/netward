@@ -7,6 +7,6 @@
 - [x] T1.4 fetchers/ports.rs
 - [x] T1.5 scanner.rs
 - [x] T1.6 export.rs
-- [ ] T2.1 CLI con clap
+- [x] T2.1 CLI con clap
 - [ ] T2.2 Progress bar e tabella
 - [ ] T3.x GUI egui

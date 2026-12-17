@@ -1081,6 +1081,7 @@ dependencies = [
  "comfy-table",
  "indicatif",
  "predicates",
+ "proptest",
  "rustscan-core",
  "tempfile",
  "tokio",
