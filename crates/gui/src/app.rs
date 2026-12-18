@@ -8,7 +8,15 @@ use crate::state::{
 use crate::worker::Worker;
 use eframe::egui;
 use egui_extras::{Column as TableColumn, TableBuilder};
-use rustscan_core::target::parse_targets;
+use rustscan_core::{
+    export::{export, ExportFormat},
+    result::HostResult,
+    target::parse_targets,
+};
+use std::cmp::Ordering;
+use std::io::Write;
+use std::net::IpAddr;
+use std::path::Path;
 use std::time::Duration;
 
 /// Nome mostrato nell'intestazione per ciascuna colonna.
@@ -83,6 +91,52 @@ fn progress_fraction(done: usize, total: usize) -> f32 {
     }
 }
 
+/// Percorso di default per l'export: `~/rustscan.csv`. La home viene letta
+/// dalle variabili d'ambiente (HOME su Unix, USERPROFILE su Windows); se
+/// assente si usa la directory corrente.
+fn default_export_path() -> String {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".to_string());
+    Path::new(&home)
+        .join("rustscan.csv")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Etichetta mostrata per un formato di export nel ComboBox.
+fn export_format_name(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::Csv => "CSV",
+        ExportFormat::Json => "JSON",
+        ExportFormat::Txt => "TXT",
+    }
+}
+
+/// Ordina le righe per indirizzo IP in ordine numerico (per ottetti, non
+/// lessicale). L'export usa sempre tutte le righe, ordinate cosi.
+fn sort_rows_by_ip(rows: &mut [HostResult]) {
+    rows.sort_by(|a, b| match (&a.ip, &b.ip) {
+        (IpAddr::V4(x), IpAddr::V4(y)) => x.octets().cmp(&y.octets()),
+        (IpAddr::V6(x), IpAddr::V6(y)) => x.octets().cmp(&y.octets()),
+        (IpAddr::V4(_), IpAddr::V6(_)) => Ordering::Less,
+        (IpAddr::V6(_), IpAddr::V4(_)) => Ordering::Greater,
+    });
+}
+
+/// Scrive le righe nel file indicato nel formato richiesto.
+fn write_export(
+    rows: &[HostResult],
+    format: ExportFormat,
+    path: &Path,
+) -> rustscan_core::Result<()> {
+    let file = std::fs::File::create(path)?;
+    let mut writer = std::io::BufWriter::new(file);
+    export(rows, format, &mut writer)?;
+    writer.flush()?;
+    Ok(())
+}
+
 /// Applicazione egui: possiede stato, worker e campi di input.
 pub struct App {
     state: AppState,
@@ -95,6 +149,15 @@ pub struct App {
     /// a ogni frame tramite `set_text_filter`.
     search_text: String,
     prefs: Preferences,
+    /// Finestra "Esporta...": apertura, percorso del file e formato scelto.
+    export_open: bool,
+    export_path: String,
+    export_format: ExportFormat,
+    /// Finestra "Preferenze...": apertura, bozza modificabile ed eventuale
+    /// errore di validazione mostrato dentro la finestra.
+    prefs_open: bool,
+    prefs_draft: Preferences,
+    prefs_error: String,
 }
 
 impl App {
@@ -120,6 +183,16 @@ impl App {
                 threads: 200,
                 ports_text: "22,80,443".to_string(),
             },
+            export_open: false,
+            export_path: default_export_path(),
+            export_format: ExportFormat::Csv,
+            prefs_open: false,
+            prefs_draft: Preferences {
+                timeout_ms: 1000,
+                threads: 200,
+                ports_text: "22,80,443".to_string(),
+            },
+            prefs_error: String::new(),
         }
     }
 
@@ -306,6 +379,153 @@ impl App {
             }
         });
     }
+
+    /// Barra dei menu: "File > Esporta..." (disabilitato senza righe) e
+    /// "Strumenti > Preferenze...".
+    fn show_menu_bar(&mut self, ui: &mut egui::Ui) {
+        egui::menu::bar(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                let has_rows = !self.state.rows.is_empty();
+                if ui
+                    .add_enabled(has_rows, egui::Button::new("Esporta..."))
+                    .clicked()
+                {
+                    self.export_open = true;
+                    ui.close_menu();
+                }
+            });
+            ui.menu_button("Strumenti", |ui| {
+                if ui.button("Preferenze...").clicked() {
+                    // La bozza riparte dalle preferenze applicate: le modifiche
+                    // non applicate di una sessione precedente si perdono.
+                    self.prefs_draft = self.prefs.clone();
+                    self.prefs_error.clear();
+                    self.prefs_open = true;
+                    ui.close_menu();
+                }
+            });
+        });
+    }
+
+    /// Finestra "Esporta...": percorso del file, formato e pulsante Salva.
+    fn show_export_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.export_open;
+        // La richiesta di chiusura passa da un flag: `open` e borrowato da
+        // `Window::open` per tutta la durata di `show`.
+        let mut close_requested = false;
+        egui::Window::new("Esporta")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Percorso:");
+                    ui.text_edit_singleline(&mut self.export_path);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Formato:");
+                    egui::ComboBox::from_id_salt("export_format")
+                        .selected_text(export_format_name(self.export_format))
+                        .show_ui(ui, |ui| {
+                            for format in [ExportFormat::Csv, ExportFormat::Json, ExportFormat::Txt]
+                            {
+                                let selected = self.export_format == format;
+                                if ui
+                                    .selectable_label(selected, export_format_name(format))
+                                    .clicked()
+                                {
+                                    self.export_format = format;
+                                }
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Salva").clicked() && self.do_export() {
+                        close_requested = true;
+                    }
+                });
+            });
+        if close_requested {
+            open = false;
+        }
+        self.export_open = open;
+    }
+
+    /// Esegue l'export su TUTTE le righe (non solo le visibili), ordinate
+    /// per IP. Scrive l'esito in `state.status_message` e restituisce true
+    /// se il file e stato scritto (la finestra si chiude solo cosi).
+    fn do_export(&mut self) -> bool {
+        let path = self.export_path.trim().to_string();
+        if path.is_empty() {
+            self.state.status_message = "Percorso di export vuoto.".to_string();
+            return false;
+        }
+        let format = self.export_format;
+        let mut rows = self.state.rows.clone();
+        sort_rows_by_ip(&mut rows);
+        match write_export(&rows, format, Path::new(&path)) {
+            Ok(()) => {
+                self.state.status_message = format!("Esportate {} righe in {path}", rows.len());
+                true
+            }
+            Err(e) => {
+                self.state.status_message = format!("Export fallito: {e}");
+                false
+            }
+        }
+    }
+
+    /// Finestra "Preferenze...": bozza modificabile con Applica/Annulla.
+    /// Se `Preferences::to_config` fallisce l'errore resta visibile dentro
+    /// la finestra, che non si chiude. Le preferenze applicate valgono
+    /// dalla scansione successiva (quella in corso non viene toccata).
+    fn show_prefs_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.prefs_open;
+        // La richiesta di chiusura passa da un flag: `open` e borrowato da
+        // `Window::open` per tutta la durata di `show`.
+        let mut close_requested = false;
+        egui::Window::new("Preferenze")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Timeout (ms):");
+                    ui.add(
+                        egui::DragValue::new(&mut self.prefs_draft.timeout_ms).range(1..=600_000),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Thread:");
+                    ui.add(egui::DragValue::new(&mut self.prefs_draft.threads).range(1..=5000));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Porte:");
+                    ui.text_edit_singleline(&mut self.prefs_draft.ports_text);
+                });
+                if !self.prefs_error.is_empty() {
+                    ui.label(egui::RichText::new(&self.prefs_error).color(egui::Color32::RED));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Applica").clicked() {
+                        match self.prefs_draft.to_config() {
+                            Ok(_) => {
+                                self.prefs = self.prefs_draft.clone();
+                                self.prefs_error.clear();
+                                close_requested = true;
+                            }
+                            Err(e) => self.prefs_error = e,
+                        }
+                    }
+                    if ui.button("Annulla").clicked() {
+                        self.prefs_error.clear();
+                        close_requested = true;
+                    }
+                });
+            });
+        if close_requested {
+            open = false;
+        }
+        self.prefs_open = open;
+    }
 }
 
 impl eframe::App for App {
@@ -314,6 +534,9 @@ impl eframe::App for App {
         if matches!(self.state.phase, ScanPhase::Running | ScanPhase::Stopping) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
+            self.show_menu_bar(ui);
+        });
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             self.show_top_panel(ctx, ui);
             self.show_filter_bar(ui);
@@ -324,6 +547,8 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ctx, |ui| {
             self.show_table(ui);
         });
+        self.show_export_window(ctx);
+        self.show_prefs_window(ctx);
     }
 }
 
@@ -416,5 +641,105 @@ mod tests {
         );
         assert!(app.state.status_message.is_empty());
         assert_eq!(app.state.phase, ScanPhase::Idle);
+    }
+
+    #[test]
+    fn app_new_inizializza_dialoghi_chiusi() {
+        let app = App::new();
+        assert!(!app.export_open);
+        assert!(!app.prefs_open);
+        assert!(app.prefs_error.is_empty());
+        assert_eq!(app.export_format, ExportFormat::Csv);
+        assert_eq!(app.export_path, default_export_path());
+        assert_eq!(app.prefs_draft.timeout_ms, app.prefs.timeout_ms);
+        assert_eq!(app.prefs_draft.threads, app.prefs.threads);
+        assert_eq!(app.prefs_draft.ports_text, app.prefs.ports_text);
+    }
+
+    #[test]
+    fn default_export_path_finisce_in_rustscan_csv() {
+        let path = default_export_path();
+        assert!(
+            path.ends_with("rustscan.csv"),
+            "atteso ~/rustscan.csv, ottenuto {path}"
+        );
+    }
+
+    #[test]
+    fn export_format_name_copre_tutti_i_formati() {
+        assert_eq!(export_format_name(ExportFormat::Csv), "CSV");
+        assert_eq!(export_format_name(ExportFormat::Json), "JSON");
+        assert_eq!(export_format_name(ExportFormat::Txt), "TXT");
+    }
+
+    /// Costruisce un HostResult minimale con solo l'IP.
+    fn host_ip(ip: &str) -> HostResult {
+        HostResult {
+            ip: ip.parse().expect("IP di prova valido"),
+            values: std::collections::BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn sort_rows_by_ip_ordina_numericamente() {
+        let mut rows = vec![
+            host_ip("10.0.0.10"),
+            host_ip("192.168.1.1"),
+            host_ip("10.0.0.2"),
+        ];
+        sort_rows_by_ip(&mut rows);
+        let ips: Vec<String> = rows.iter().map(|r| r.ip.to_string()).collect();
+        assert_eq!(ips, vec!["10.0.0.2", "10.0.0.10", "192.168.1.1"]);
+    }
+
+    #[test]
+    fn write_export_csv_contiene_le_righe_ordinate() {
+        let path = std::env::temp_dir().join(format!(
+            "rustscan_gui_export_test_{}.csv",
+            std::process::id()
+        ));
+        let mut rows = vec![host_ip("10.0.0.2"), host_ip("10.0.0.1")];
+        sort_rows_by_ip(&mut rows);
+        write_export(&rows, ExportFormat::Csv, &path).expect("scrittura riuscita");
+        let content = std::fs::read_to_string(&path).expect("file leggibile");
+        std::fs::remove_file(&path).ok();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines[0], "ip,alive,rtt_ms,hostname,open_ports");
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].starts_with("10.0.0.1,"));
+        assert!(lines[2].starts_with("10.0.0.2,"));
+    }
+
+    #[test]
+    fn do_export_senza_righe_scive_file_con_solo_intestazione() {
+        let mut app = App::new();
+        let path = std::env::temp_dir().join(format!(
+            "rustscan_gui_export_test_vuoto_{}.csv",
+            std::process::id()
+        ));
+        app.export_path = path.to_string_lossy().into_owned();
+        app.export_format = ExportFormat::Csv;
+        assert!(app.do_export());
+        let content = std::fs::read_to_string(&path).expect("file leggibile");
+        std::fs::remove_file(&path).ok();
+        assert_eq!(content, "ip,alive,rtt_ms,hostname,open_ports\n");
+        assert!(app.state.status_message.contains("0 righe"));
+    }
+
+    #[test]
+    fn do_export_con_percorso_vuoto_segna_errore() {
+        let mut app = App::new();
+        app.export_path = "   ".to_string();
+        assert!(!app.do_export());
+        assert_eq!(app.state.status_message, "Percorso di export vuoto.");
+    }
+
+    #[test]
+    fn do_export_su_percorso_non_valido_segna_errore() {
+        let mut app = App::new();
+        // Una directory al posto del file: la creazione fallisce.
+        app.export_path = std::env::temp_dir().to_string_lossy().into_owned();
+        assert!(!app.do_export());
+        assert!(app.state.status_message.starts_with("Export fallito:"));
     }
 }

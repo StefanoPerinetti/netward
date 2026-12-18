@@ -16,4 +16,4 @@
 - [x] T3.2 ponte con il runtime (worker.rs)
 - [x] T3.3 finestra, controlli e tabella
 - [x] T3.4 ordinamento, filtri e colonne
-- [ ] T3.5 export e preferenze
+- [x] T3.5 export e preferenze
