@@ -1,3 +1,46 @@
 pub mod hostname;
 pub mod ping;
 pub mod ports;
+
+use crate::fetcher::Fetcher;
+use hostname::HostnameFetcher;
+use ping::PingFetcher;
+use ports::PortsFetcher;
+use std::sync::Arc;
+
+/// Restituisce la lista predefinita di fetcher nell'ordine di esecuzione:
+/// ping, hostname, ports. Il ping deve essere sempre il primo (vedi SPEC).
+pub fn default_fetchers() -> Vec<Arc<dyn Fetcher>> {
+    vec![
+        Arc::new(PingFetcher),
+        Arc::new(HostnameFetcher),
+        Arc::new(PortsFetcher),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn il_primo_fetcher_si_chiama_ping() {
+        let fetchers = default_fetchers();
+        let first = fetchers.first().expect("deve esserci almeno un fetcher");
+        assert_eq!(first.name(), "ping");
+    }
+
+    #[test]
+    fn i_nomi_dei_fetcher_sono_tutti_distinti() {
+        let fetchers = default_fetchers();
+        let mut names: Vec<&str> = fetchers.iter().map(|f| f.name()).collect();
+        let unique = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names.len(),
+            unique,
+            "nomi duplicati tra i fetcher: {:?}",
+            fetchers.iter().map(|f| f.name()).collect::<Vec<_>>()
+        );
+    }
+}

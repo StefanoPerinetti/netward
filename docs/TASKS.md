@@ -51,7 +51,7 @@ Setup manuale (a carico dell'utente, prima dei task):
 
 Task per il modello:
 
-- [ ] T4.0 Registro dei fetcher: `default_fetchers()` in `core`, usato da CLI e GUI
+- [x] T4.0 Registro dei fetcher: `default_fetchers()` in `core`, usato da CLI e GUI
 - [ ] T4.1 Preferenze su file TOML (`settings.rs`, scrittura atomica)
 - [ ] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS)
 - [ ] T4.3 `fetchers/vendor.rs`: vendor dal database OUI

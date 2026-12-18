@@ -6,18 +6,11 @@
 
 use eframe::egui;
 use rustscan_core::{
-    config::ScanConfig,
-    fetcher::Fetcher,
-    fetchers::{hostname::HostnameFetcher, ping::PingFetcher, ports::PortsFetcher},
-    result::ScanEvent,
-    scanner::start_scan,
+    config::ScanConfig, fetchers::default_fetchers, result::ScanEvent, scanner::start_scan,
 };
 use std::{
     net::IpAddr,
-    sync::{
-        mpsc::{self, Receiver, Sender},
-        Arc,
-    },
+    sync::mpsc::{self, Receiver, Sender},
 };
 
 /// Closure che interrompe la scansione in corso. E' salvata come closure perche
@@ -60,11 +53,7 @@ impl Worker {
         }
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
-        let fetchers: Vec<Arc<dyn Fetcher>> = vec![
-            Arc::new(PingFetcher),
-            Arc::new(HostnameFetcher),
-            Arc::new(PortsFetcher),
-        ];
+        let fetchers = default_fetchers();
         let _guard = self.rt.enter();
         let handle = start_scan(targets, config, fetchers);
         let cancel = handle.cancel.clone();

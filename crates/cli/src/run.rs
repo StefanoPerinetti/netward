@@ -4,15 +4,10 @@ use crate::ports_arg::parse_ports;
 use anyhow::bail;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use rustscan_core::{
-    config::ScanConfig,
-    fetcher::Fetcher,
-    fetchers::{hostname::HostnameFetcher, ping::PingFetcher, ports::PortsFetcher},
-    result::ScanEvent,
-    scanner::start_scan,
+    config::ScanConfig, fetchers::default_fetchers, result::ScanEvent, scanner::start_scan,
     target::parse_targets,
 };
 use std::net::IpAddr;
-use std::sync::Arc;
 use std::time::Instant;
 
 /// Esegue la scansione e ritorna il codice di uscita.
@@ -33,12 +28,8 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
         ports,
         ..ScanConfig::default()
     };
-    // Il ping deve essere sempre il primo fetcher (vedi SPEC).
-    let fetchers: Vec<Arc<dyn Fetcher>> = vec![
-        Arc::new(PingFetcher),
-        Arc::new(HostnameFetcher),
-        Arc::new(PortsFetcher),
-    ];
+    // default_fetchers garantisce che il ping sia sempre il primo (vedi SPEC).
+    let fetchers = default_fetchers();
 
     let total = targets.len();
     let mut handle = start_scan(targets, config, fetchers);
