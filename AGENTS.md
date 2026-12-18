@@ -1,38 +1,84 @@
 # AGENTS.md: regole per l'AI
 
-Progetto: RustScan-IP, scanner di rete in Rust (workspace: core, cli, gui).
-Leggi sempre docs/SPEC.md e docs/TASKS.md prima di iniziare.
+Progetto: RustScan-IP, scanner di rete in Rust.
+Workspace: crates/core (libreria), crates/cli (riga di comando), crates/gui (egui).
+Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
 
-## Regole obbligatorie
+## 1. Regole generali (sempre valide)
+
 1. Lavora su UN solo task per volta, come descritto nel prompt.
 2. Modifica solo i file elencati nel task.
-3. NON modificare mai trait e tipi in crates/core/src/config.rs, result.rs, fetcher.rs
-   senza approvazione esplicita dell'utente. Se pensi serva, fermati e chiedi.
-4. Nessuna nuova dipendenza oltre a quelle gia in Cargo.toml.
+3. Interfacce congelate: NON cambiare firme, campi o varianti gia esistenti in
+   crates/core/src/{config,result,fetcher}.rs ne le funzioni pubbliche gia
+   presenti. Aggiungere elementi nuovi e consentito solo se il task lo dice
+   esplicitamente. Se pensi serva altro, fermati e chiedi.
+4. Nessuna nuova dipendenza: le aggiunge l'utente in Cargo.toml.
 5. Vietati unwrap() ed expect() fuori dai test. Usa Result e CoreError.
-6. Vietato unsafe, salvo in crates/core/src/fetchers/mac.rs.
-7. Codice async con tokio. Operazioni bloccanti solo dentro spawn_blocking.
+6. Vietato unsafe, ovunque.
+7. Codice async con tokio. Mai operazioni bloccanti nel runtime (usa spawn_blocking).
 8. Ogni funzione pubblica ha un doc comment (///) e almeno un test.
 9. Scrivi PRIMA i test dal criterio di accettazione, POI l'implementazione.
-10. Prima di dichiarare finito esegui `make check`. Se fallisce, correggi.
-    Dopo 5 tentativi falliti fermati e riporta l'errore completo.
-11. Se non conosci con certezza l'API di un crate, dillo: non inventarla.
-12. Nella Fase 2 puoi modificare solo crates/cli/**. Il crate core e congelato:
-    se serve un cambio in core, fermati e chiedi.
-13. Output utile (tabella, risultati) su stdout; barra di avanzamento, log ed errori su stderr.
-14. Prima di `make check` esegui sempre `make fix` (formatta il codice).stderr.
-15. Nella Fase 3 puoi modificare solo crates/gui/**. core e cli sono congelati.
-16. state.rs non importa egui/eframe: solo logica pura e testabile.
-17. update() non deve mai bloccare: niente sleep, niente recv bloccante, niente I/O di rete.
-18. Usa solo API di egui/eframe presenti nella versione in Cargo.toml. Se non sei
-    sicuro di una firma, dillo e chiedi un esempio: non inventarla.
-## Stile
-- Preferisci tipi posseduti e Arc a riferimenti con lifetime espliciti.
-- Funzioni brevi (max ~40 righe). Nomi in inglese, commenti e doc in italiano.
+10. Prima di `make check` esegui sempre `make fix` (formatta il codice).
+11. Un task e finito solo quando `make fix && make check` e verde. Riporta le
+    ultime righe REALI dell'output. Non scrivere "verificato per logica": se non
+    hai potuto eseguire un comando, dillo.
+12. Se `make check` fallisce, correggi. Dopo 5 tentativi falliti fermati e
+    riporta l'errore completo.
+13. Se non conosci con certezza l'API di un crate, dillo: non inventarla.
+14. Non cancellare ne indebolire test esistenti per farli passare.
+
+## 2. Cosa si puo modificare, per fase
+
+- Fase 1 (core): solo crates/core.
+- Fase 2 (CLI): solo crates/cli. core e congelato.
+- Fase 3 (GUI): solo crates/gui. core e cli sono congelati.
+- Fase 4: solo i file indicati dal prompt del task, anche in piu crate.
+  I tipi congelati restano tali: i nuovi dati arrivano da nuovi fetcher in
+  crates/core/src/fetchers/ (il trait Fetcher non cambia).
+
+## 3. Regole core e CLI
+
 - Log con tracing (debug!/info!/warn!), mai println! nel crate core.
+- CLI: output utile (tabella, risultati) su stdout; barra di avanzamento, log
+  ed errori su stderr.
+- Codici di uscita CLI: 0 ok, 1 errore, 2 argomenti non validi, 130 interrotto con Ctrl-C.
+
+## 4. Regole GUI
+
+- state.rs non importa egui/eframe: solo logica pura e testabile.
+- app.rs disegna soltanto: niente logica di filtro, ordinamento, validazione o I/O.
+- update() non deve mai bloccare: niente sleep, recv bloccanti, rete, disco pesante.
+- Usa solo API di egui/eframe/egui_extras della versione in Cargo.toml (0.29).
+  Se non sei sicuro di una firma, chiedi un esempio.
+- Importa egui_extras::Column come TableColumn (esiste gia state::Column).
+
+## 5. Regole Fase 4 (fetcher, dati di rete, file)
+
+- Comandi di sistema: tokio::process::Command con percorso assoluto (es.
+  /usr/sbin/arp) e argomenti separati. Mai `sh -c`, mai stringhe concatenate con
+  dati di rete. Sempre con timeout e kill_on_drop(true). Leggi al massimo 64 KB
+  di output.
+- I dati dalla rete (banner, hostname, header HTTP) sono NON FIDATI: lunghezza
+  massima, nessun carattere di controllo, mai usati per costruire comandi o percorsi.
+- Un fetcher non va mai in panic: errore = FetchValue::Error(testo breve), dato
+  assente = FetchValue::NotAvailable. Rispetta sempre ctx.cancel e
+  ctx.config.timeout_ms.
+- Le funzioni di parsing sono pure (input &str o &[u8], output tipi semplici) e
+  si testano con esempi fissi.
+- Dati incorporati con include_str!. Nessun accesso a Internet a runtime oltre
+  alla scansione.
+- File utente (preferenze): scrivi su un file temporaneo e rinominalo. Un file
+  mancante o corrotto non blocca mai l'avvio: si usano i valori predefiniti e si
+  mostra un messaggio.
+
+## 6. Stile
+
+- Preferisci tipi posseduti e Arc a riferimenti con lifetime espliciti.
+- Funzioni brevi (max ~40 righe). Nomi in inglese; commenti e doc in italiano.
 - Niente macro procedurali personalizzate, niente trait generici complessi.
 
-## Formato della risposta finale
+## 7. Formato della risposta finale
+
 1. Elenco dei file modificati.
-2. Output di `make check` (ultime righe).
+2. Ultime righe reali di `make fix && make check`.
 3. Eventuali dubbi o assunzioni fatte.

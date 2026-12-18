@@ -1,5 +1,3 @@
-#![allow(unused)]
-
 use rustscan_core::{
     config::ScanConfig,
     result::{FetchValue, HostResult, ScanEvent},

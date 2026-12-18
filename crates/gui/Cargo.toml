@@ -12,3 +12,5 @@ rustscan-core = { path = "../core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 eframe = "0.29"
 egui_extras = "0.29"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

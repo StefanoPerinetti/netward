@@ -1,5 +1,3 @@
-#![allow(unused, dead_code)] // da togliere a fine Fase 3
-
 mod app;
 mod state;
 mod worker;
