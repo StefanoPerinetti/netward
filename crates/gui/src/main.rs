@@ -12,6 +12,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "RustScan-IP",
         options,
-        Box::new(|_cc| Ok(Box::new(app::App))),
+        Box::new(|_cc| Ok(Box::new(app::App::new()))),
     )
 }
