@@ -12,7 +12,7 @@
 - [x] T2.3 Export su file (--output, formato da estensione o --format)
 - [x] T2.4 Test di integrazione CLI (assert_cmd, solo 127.0.0.1)
 - [x] T3.x GUI egui - impostazioni progetto
-- [ ] T3.1 logica di stato (state.rs)
+- [x] T3.1 logica di stato (state.rs)
 - [ ] T3.2 ponte con il runtime (worker.rs)
 - [ ] T3.3 finestra, controlli e tabella
 - [ ] T3.4 ordinamento, filtri e colonne
