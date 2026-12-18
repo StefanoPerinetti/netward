@@ -1,8 +1,9 @@
 # TASKS
 
 Un task per volta, un commit per task. Un task e finito solo con
-`make fix && make check` verde. I prompt sono nel documento del progetto
-(sezioni 7, 10, 11 e 12).
+`make fix && make check` verde, ripetuto piu volte se il task riguarda test
+sensibili al tempo. I prompt sono nel documento del progetto
+(sezioni 7, 10, 11, 12 e 13).
 
 Legenda: [x] fatto, [ ] da fare.
 
@@ -43,23 +44,31 @@ Legenda: [x] fatto, [ ] da fare.
 
 Setup manuale (a carico dell'utente, prima dei task):
 
-- [ ] T4.S1 Sostituire `AGENTS.md` e `docs/SPEC.md` con le versioni nuove
-- [ ] T4.S2 Aggiungere `serde` e `toml` a `crates/gui/Cargo.toml`
+- [x] T4.S1 Sostituire `AGENTS.md` e `docs/SPEC.md` con le versioni nuove
+- [x] T4.S2 Aggiungere `serde` e `toml` a `crates/gui/Cargo.toml`
 - [ ] T4.S3 Scaricare il registro OUI dell'IEEE e generare
       `crates/core/data/oui.tsv` con `scripts/make_oui.py`
-- [ ] T4.S4 `make fix && make check` e commit
+- [x] T4.S4 `make fix && make check` e commit
 
 Task per il modello:
 
 - [x] T4.0 Registro dei fetcher: `default_fetchers()` in `core`, usato da CLI e GUI
-- [ ] T4.1 Preferenze su file TOML (`settings.rs`, scrittura atomica)
+- [x] T4.1 Preferenze su file TOML (`settings.rs`, scrittura atomica)
+- [x] T4.1-fix Test di `App` indipendenti dal vero `config.toml`
+      (`App::with_config_path`)
+- [x] T4.1-fix3 Test di stop deterministico: `Worker::start_with_fetchers` e
+      fetcher finti (il test attuale scansiona una /16 con i fetcher di rete
+      veri e fallisce con `ulimit -n 256`, il limite predefinito di macOS)
+- [x] T4.1-fix5 Messaggio su una sola riga, in italiano, per `config.toml` non valido
+- [ ] Commit di T4.1 (solo con `make check` verde anche con `ulimit -n 256`,
+      ripetuto 5 volte)
 - [ ] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS)
 - [ ] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
       (dipende da T4.2 e da T4.S3)
 - [ ] T4.4 `fetchers/banner.rs`: banner dei servizi e web server (solo HTTP)
 - [ ] T4.4b Colonne MAC, Vendor e Banner in export, CLI e GUI
-      (dipende da T4.2, T4.3 e T4.4; modifica interfacce congelate con
-      approvazione esplicita)
+      (dipende da T4.2, T4.3 e T4.4; Banner nascosta di default anche in
+      `settings.rs`; modifica interfacce congelate con approvazione esplicita)
 
 Verifica finale della fase e tag `fase-4`.
 
@@ -71,15 +80,27 @@ Verifica finale della fase e tag `fase-4`.
 - [ ] T4.7 Salvataggio delle larghezze delle colonne (feature `persistence` di eframe)
 - [ ] T4.8 Banner HTTPS (richiede una libreria TLS)
 
-## Fase 5: rifinitura
+## Fase 5: rifinitura e robustezza
 
-- [ ] T5.1 Profilo di prestazioni su una /16 e gestione del limite di file
-      aperti su macOS (`ulimit -n`)
+Priorita alta, emersa dai test: con il limite predefinito di macOS (256 file
+aperti) una scansione con molta concorrenza puo esaurire i file e dare risultati
+sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
+
+- [ ] T5.1a `limits.rs`: riconoscere l'errore "troppi file aperti", ritentare e
+      riportarlo come errore (non come porta chiusa o host morto);
+      funzione pura `safe_concurrency`
+- [ ] T5.1b Alzare il limite di file aperti all'avvio (CLI e GUI) e ridurre
+      automaticamente la concorrenza in `start_scan` (richiede la dipendenza
+      `rlimit`, aggiunta dall'utente)
+- [ ] T5.1c Segnalare in CLI e GUI gli host con errori di risorse
+      (stato "errore", riepilogo finale)
 - [ ] T5.2 Cache ARP condivisa tra `MacFetcher` e `VendorFetcher`
       (una sola lettura per scansione)
 - [ ] T5.3 Spostare in `core` il parsing delle porte, oggi duplicato in `cli` e `gui`
-- [ ] T5.4 Tolleranza agli errori: messaggi chiari, nessun panic con input anomali
-- [ ] T5.5 Documentazione (README, uso, limiti) e licenza
-- [ ] T5.6 Bundle `.app` per macOS
-- [ ] T5.7 Rimozione di tutti i `#![allow(...)]` residui e controllo finale con
-      `grep -rn "unwrap()\|unsafe" crates`
+- [ ] T5.4 Prove di carico su una /16: tempo, memoria, GUI con 65.536 righe;
+      correzione dei colli di bottiglia trovati
+- [ ] T5.5 Tolleranza agli errori: messaggi chiari, nessun panic con input anomali
+- [ ] T5.6 Documentazione (README, uso, limiti) e licenza
+- [ ] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
+- [ ] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
+      `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`

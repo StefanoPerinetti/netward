@@ -1,0 +1,487 @@
+//! Preferenze dell'applicazione: caricamento e salvataggio su file TOML.
+//!
+//! Logica pura, testabile senza egui. Il file viene scritto in modo atomico
+//! (file temporaneo nella stessa cartella, poi rinomina) per evitare
+//! corruzioni in caso di crash. Un file mancante o illeggibile non blocca
+//! l'avvio: si usano i valori predefiniti e si restituisce un messaggio.
+
+use crate::state::{Column, Preferences, ALL_COLUMNS};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Impostazioni persistite su file TOML (preferenze e ultimi valori usati).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub timeout_ms: u64,
+    pub threads: usize,
+    pub ports: String,
+    pub start_ip: String,
+    pub end_ip: String,
+    pub only_alive: bool,
+    /// Nomi delle colonne visibili (es. "Ip", "Stato", ...).
+    pub visible_columns: Vec<String>,
+}
+
+impl Default for Settings {
+    /// Valori iniziali dell'app: timeout 1000 ms, 200 thread, porte
+    /// 22/80/443, range 192.168.1.1-254, solo host vivi e tutte le colonne
+    /// correnti (Banner verra escluso quando sara aggiunto).
+    fn default() -> Self {
+        Self {
+            timeout_ms: 1000,
+            threads: 200,
+            ports: "22,80,443".to_string(),
+            start_ip: "192.168.1.1".to_string(),
+            end_ip: "192.168.1.254".to_string(),
+            only_alive: true,
+            visible_columns: ALL_COLUMNS.iter().map(|c| c.name().to_string()).collect(),
+        }
+    }
+}
+
+/// Percorso del file di configurazione.
+///
+/// - macOS: `<home>/Library/Application Support/RustScan-IP/config.toml`
+/// - altri sistemi: `<xdg>/rustscan-ip/config.toml` oppure
+///   `<home>/.config/rustscan-ip/config.toml`
+///
+/// Restituisce `None` se manca la home (e, sui sistemi non macOS, manca
+/// anche la variabile XDG).
+pub fn config_path(home: Option<&str>, xdg: Option<&str>, macos: bool) -> Option<PathBuf> {
+    if macos {
+        let home = home?;
+        Some(PathBuf::from(home).join("Library/Application Support/RustScan-IP/config.toml"))
+    } else if let Some(xdg) = xdg {
+        Some(PathBuf::from(xdg).join("rustscan-ip/config.toml"))
+    } else {
+        let home = home?;
+        Some(PathBuf::from(home).join(".config/rustscan-ip/config.toml"))
+    }
+}
+
+/// Carica le impostazioni dal file `path`.
+///
+/// File mancante -> `(default, None)`. TOML non valido o file illeggibile ->
+/// `(default, Some(messaggio in italiano, su una sola riga))`. Il messaggio
+/// non contiene mai l'estratto del file ne l'errore grezzo della libreria.
+/// Non va mai in panic.
+pub fn load_from(path: &Path) -> (Settings, Option<String>) {
+    let content = match std::fs::read_to_string(path) {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (Settings::default(), None);
+        }
+        Err(_) => {
+            return (
+                Settings::default(),
+                Some(format!(
+                    "Impostazioni non leggibili in {}: uso i valori predefiniti.",
+                    path.display()
+                )),
+            );
+        }
+    };
+    match toml::from_str::<Settings>(&content) {
+        Ok(s) => (s, None),
+        Err(e) => {
+            // Numero di riga dall'errore della libreria: conteggio dei '\n'
+            // prima dell'inizio dello span. Lo span e in byte: si lavora sui
+            // byte grezzi per non panicare se l'offset non e su un confine
+            // di carattere UTF-8. Se lo span manca, si omette.
+            let riga = e.span().map(|range| {
+                let bytes = content.as_bytes();
+                let end = range.start.min(bytes.len());
+                bytes[..end].iter().filter(|&&b| b == b'\n').count() + 1
+            });
+            let msg = match riga {
+                Some(n) => format!(
+                    "Impostazioni non valide in {} (riga {n}): uso i valori predefiniti.",
+                    path.display()
+                ),
+                None => format!(
+                    "Impostazioni non valide in {}: uso i valori predefiniti.",
+                    path.display()
+                ),
+            };
+            (Settings::default(), Some(msg))
+        }
+    }
+}
+
+/// Contatore usato per rendere unico il nome del file temporaneo.
+static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// Salva le impostazioni su `path` in modo atomico: crea le cartelle, scrive
+/// su un file temporaneo nella stessa directory e poi rinomina. Restituisce
+/// `Err(testo breve)` se qualcosa fallisce; non va mai in panic.
+pub fn save_to(path: &Path, s: &Settings) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| "Percorso di configurazione senza directory.".to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("Creazione delle cartelle fallita: {e}"))?;
+    let n = TMP_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let tmp_path = dir.join(format!(".{}.{}.tmp", std::process::id(), n));
+    let toml_str = toml::to_string(s).map_err(|e| format!("Serializzazione TOML fallita: {e}"))?;
+    std::fs::write(&tmp_path, toml_str).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        format!("Scrittura del file temporaneo fallita: {e}")
+    })?;
+    std::fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        format!("Rinomina del file temporaneo fallita: {e}")
+    })?;
+    Ok(())
+}
+
+impl Settings {
+    /// Converte in `Preferences`. Se i valori non sono validi (es. thread 0)
+    /// ritorna i `Preferences` predefiniti e un messaggio di errore.
+    pub fn preferences(&self) -> (Preferences, Option<String>) {
+        let p = Preferences {
+            timeout_ms: self.timeout_ms,
+            threads: self.threads,
+            ports_text: self.ports.clone(),
+        };
+        match p.to_config() {
+            Ok(_) => (p, None),
+            Err(e) => (
+                Preferences::default(),
+                Some(format!(
+                    "Preferenze non valide ({e}): uso i valori predefiniti."
+                )),
+            ),
+        }
+    }
+
+    /// Converte i nomi in `Column`, ignorando quelli sconosciuti e riportando
+    /// l'ordine canonico (`ALL_COLUMNS`). Garantisce almeno una colonna.
+    pub fn columns(&self) -> Vec<Column> {
+        let mut cols: Vec<Column> = self
+            .visible_columns
+            .iter()
+            .filter_map(|name| Column::from_name(name))
+            .collect();
+        cols.sort_by_key(|c| {
+            ALL_COLUMNS
+                .iter()
+                .position(|&a| a == *c)
+                .unwrap_or(usize::MAX)
+        });
+        cols.dedup();
+        if cols.is_empty() {
+            vec![Column::Ip]
+        } else {
+            cols
+        }
+    }
+
+    /// Costruisce `Settings` dai valori correnti dell'applicazione.
+    pub fn from_app(
+        prefs: &Preferences,
+        start_ip: &str,
+        end_ip: &str,
+        only_alive: bool,
+        columns: &[Column],
+    ) -> Settings {
+        Settings {
+            timeout_ms: prefs.timeout_ms,
+            threads: prefs.threads,
+            ports: prefs.ports_text.clone(),
+            start_ip: start_ip.to_string(),
+            end_ip: end_ip.to_string(),
+            only_alive,
+            visible_columns: columns.iter().map(|c| c.name().to_string()).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rimuove ricorsivamente una directory di test ignorando gli errori.
+    fn cleanup(dir: &Path) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_path_macos_con_home() {
+        let p = config_path(Some("/Users/test"), None, true);
+        assert_eq!(
+            p,
+            Some(PathBuf::from(
+                "/Users/test/Library/Application Support/RustScan-IP/config.toml"
+            ))
+        );
+    }
+
+    #[test]
+    fn config_path_con_xdg_ha_la_priorita_sulla_home() {
+        let p = config_path(Some("/home/test"), Some("/xdg"), false);
+        assert_eq!(p, Some(PathBuf::from("/xdg/rustscan-ip/config.toml")));
+    }
+
+    #[test]
+    fn config_path_senza_xdg_usa_la_home() {
+        let p = config_path(Some("/home/test"), None, false);
+        assert_eq!(
+            p,
+            Some(PathBuf::from("/home/test/.config/rustscan-ip/config.toml"))
+        );
+    }
+
+    #[test]
+    fn config_path_senza_home_e_xdg_restituisce_none() {
+        assert_eq!(config_path(None, None, false), None);
+        // Su macOS la home e obbligatoria anche senza xdg.
+        assert_eq!(config_path(None, None, true), None);
+    }
+
+    #[test]
+    fn round_trip_toml() {
+        let dir = std::env::temp_dir().join(format!("rustscan_settings_rt_{}", std::process::id()));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let s = Settings {
+            timeout_ms: 500,
+            threads: 50,
+            ports: "80,443".to_string(),
+            start_ip: "10.0.0.1".to_string(),
+            end_ip: "10.0.0.254".to_string(),
+            only_alive: false,
+            visible_columns: vec!["Ip".to_string(), "Porte".to_string()],
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert!(msg.is_none());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn file_mancante_restituisce_default_senza_messaggio() {
+        let path = std::env::temp_dir().join("rustscan_settings_mancante_config.toml");
+        let _ = std::fs::remove_file(&path);
+        let (s, msg) = load_from(&path);
+        assert_eq!(s, Settings::default());
+        assert!(msg.is_none());
+    }
+
+    #[test]
+    fn toml_corrotto_restituisce_default_e_messaggio() {
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_settings_corrotto_{}", std::process::id()));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "questo non e un toml valido {{{").unwrap();
+        let (s, msg) = load_from(&path);
+        assert_eq!(s, Settings::default());
+        let msg = msg.expect("messaggio presente");
+        // Il messaggio deve stare su una sola riga, senza estratto del file
+        // ne caratteri della freccia dell'errore della libreria.
+        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+        assert!(!msg.contains("{{{"), "contiene l'estratto del file: {msg}");
+        assert!(!msg.contains('^'), "contiene la freccia: {msg}");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn toml_corrotto_su_piu_righe_messaggio_monoriga_con_numero_riga() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustscan_settings_multiriga_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // Errore di sintassi alla riga 3 (doppio '=' dopo la chiave).
+        std::fs::write(&path, "timeout_ms = 500\nthreads = 50\nthreads = = 50\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert_eq!(s, Settings::default());
+        let msg = msg.expect("messaggio presente");
+        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+        assert!(
+            msg.contains(path.to_string_lossy().as_ref()),
+            "manca il percorso: {msg}"
+        );
+        assert!(msg.contains("valori predefiniti"), "manca la frase: {msg}");
+        assert!(msg.contains("(riga 3)"), "numero di riga sbagliato: {msg}");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn toml_corrotto_con_accenti_non_panic_e_messaggio_monoriga() {
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_settings_accenti_{}", std::process::id()));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // Prima riga: commento con lettere accentate (UTF-8 multi-byte);
+        // alla riga 2 un errore di sintassi. L'offset dello span cade dopo
+        // i caratteri multi-byte: il calcolo della riga non deve panicare.
+        std::fs::write(
+            &path,
+            "# città con accenti: perché, è, più\nthreads = = 50\n",
+        )
+        .unwrap();
+        let (s, msg) = load_from(&path);
+        assert_eq!(s, Settings::default());
+        let msg = msg.expect("messaggio presente");
+        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+        assert!(msg.contains("(riga 2)"), "numero di riga sbagliato: {msg}");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn file_illeggibile_messaggio_monoriga() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustscan_settings_illeggibile_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // Una directory al posto del file: la lettura fallisce (non e "mancante").
+        std::fs::create_dir(&path).unwrap();
+        let (s, msg) = load_from(&path);
+        assert_eq!(s, Settings::default());
+        let msg = msg.expect("messaggio presente");
+        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+        assert!(msg.contains("non leggibili"), "frase attesa: {msg}");
+        assert!(msg.contains("valori predefiniti"), "frase attesa: {msg}");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn campi_sconosciuti_vengono_ignorati() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustscan_settings_sconosciuti_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "timeout_ms = 999\ncampo_futuro = \"ciao\"\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.timeout_ms, 999);
+        // I campi assenti tornano ai valori predefiniti.
+        assert_eq!(s.threads, 200);
+        assert_eq!(s.ports, "22,80,443");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn campi_mancanti_usano_i_valori_predefiniti() {
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_settings_mancanti_{}", std::process::id()));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "timeout_ms = 500\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.timeout_ms, 500);
+        assert_eq!(s.threads, 200);
+        assert_eq!(s.ports, "22,80,443");
+        assert_eq!(s.start_ip, "192.168.1.1");
+        assert_eq!(s.end_ip, "192.168.1.254");
+        assert!(s.only_alive);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn valori_non_validi_preferences_torna_ai_default() {
+        let s = Settings {
+            threads: 0,
+            ..Settings::default()
+        };
+        let (p, msg) = s.preferences();
+        assert!(msg.is_some());
+        let msg = msg.expect("messaggio presente");
+        // Anche il messaggio dei valori incoerenti resta su una sola riga.
+        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+        assert_eq!(p.timeout_ms, 1000);
+        assert_eq!(p.threads, 200);
+        assert_eq!(p.ports_text, "22,80,443");
+    }
+
+    #[test]
+    fn colonne_sconosciute_vengono_ignorate() {
+        let s = Settings {
+            visible_columns: vec![
+                "Ip".to_string(),
+                "ColonnaFutura".to_string(),
+                "Porte".to_string(),
+            ],
+            ..Settings::default()
+        };
+        assert_eq!(s.columns(), vec![Column::Ip, Column::Ports]);
+    }
+
+    #[test]
+    fn elenco_colonne_vuoto_garantisce_almeno_una_colonna() {
+        let s = Settings {
+            visible_columns: vec![],
+            ..Settings::default()
+        };
+        assert_eq!(s.columns(), vec![Column::Ip]);
+        // Anche con soli nomi sconosciuti resta almeno una colonna.
+        let s = Settings {
+            visible_columns: vec!["Sconosciuta".to_string()],
+            ..Settings::default()
+        };
+        assert_eq!(s.columns(), vec![Column::Ip]);
+    }
+
+    #[test]
+    fn save_to_non_lascia_file_temporanei() {
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_settings_temp_{}", std::process::id()));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let s = Settings::default();
+        save_to(&path, &s).expect("salvataggio riuscito");
+        assert!(path.exists());
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(
+            entries.len(),
+            1,
+            "nella directory deve esserci solo config.toml"
+        );
+        assert_eq!(
+            entries[0].file_name().to_string_lossy().as_ref(),
+            "config.toml"
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn from_app_e_columns_preservano_i_valori() {
+        let prefs = Preferences {
+            timeout_ms: 700,
+            threads: 30,
+            ports_text: "22".to_string(),
+        };
+        let cols = [Column::Ip, Column::Status, Column::Ports];
+        let s = Settings::from_app(&prefs, "10.1.1.1", "10.1.1.9", false, &cols);
+        assert_eq!(s.timeout_ms, 700);
+        assert_eq!(s.threads, 30);
+        assert_eq!(s.ports, "22");
+        assert_eq!(s.start_ip, "10.1.1.1");
+        assert_eq!(s.end_ip, "10.1.1.9");
+        assert!(!s.only_alive);
+        assert_eq!(
+            s.visible_columns,
+            vec!["Ip".to_string(), "Stato".to_string(), "Porte".to_string()]
+        );
+        // Round-trip colonne: i nomi tornano nelle Column giuste.
+        assert_eq!(s.columns(), vec![Column::Ip, Column::Status, Column::Ports]);
+    }
+}

@@ -2,6 +2,7 @@
 //!
 //! Nessuna logica di filtro o ordinamento qui: vive tutta in `state.rs`.
 
+use crate::settings::{self, Settings};
 use crate::state::{
     build_target_string, cell_text, AppState, Column, Preferences, ScanPhase, SortDir, ALL_COLUMNS,
 };
@@ -16,7 +17,7 @@ use rustscan_core::{
 use std::cmp::Ordering;
 use std::io::Write;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Nome mostrato nell'intestazione per ciascuna colonna.
@@ -76,6 +77,18 @@ fn default_export_path() -> String {
         .into_owned()
 }
 
+/// Percorso reale del file di configurazione dell'utente: legge HOME,
+/// XDG_CONFIG_HOME e il sistema operativo di destinazione. Restituisce
+/// `None` se non determinabile (manca la home e, fuori da macOS, anche
+/// la variabile XDG).
+fn default_config_path() -> Option<PathBuf> {
+    settings::config_path(
+        std::env::var("HOME").ok().as_deref(),
+        std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
+        cfg!(target_os = "macos"),
+    )
+}
+
 /// Etichetta mostrata per un formato di export nel ComboBox.
 fn export_format_name(format: ExportFormat) -> &'static str {
     match format {
@@ -121,6 +134,9 @@ pub struct App {
     /// a ogni frame tramite `set_text_filter`.
     search_text: String,
     prefs: Preferences,
+    /// Percorso del file di configurazione; `None` se non determinabile
+    /// (manca la home e, fuori da macOS, anche XDG).
+    config_path: Option<PathBuf>,
     /// Finestra "Esporta...": apertura, percorso del file e formato scelto.
     export_open: bool,
     export_path: String,
@@ -133,9 +149,21 @@ pub struct App {
 }
 
 impl App {
-    /// Crea l'app con i valori iniziali di default. Se il runtime non si
-    /// crea, l'errore viene mostrato nella barra di stato senza panic.
+    /// Crea l'app con i valori iniziali di default, usando il vero file di
+    /// configurazione dell'utente. E il punto d'ingresso per `main.rs`;
+    /// i test usano `with_config_path` per non toccare la cartella reale.
     pub fn new() -> Self {
+        Self::with_config_path(default_config_path())
+    }
+
+    /// Crea l'app con i valori iniziali di default e un percorso di
+    /// configurazione esplicito. Se il runtime non si crea, l'errore viene
+    /// mostrato nella barra di stato senza panic. Con `config_path` a
+    /// `None` non legge ne scrive nessun file (`save_settings` e un no-op).
+    /// Le impostazioni salvate su file (se presenti) sovrascrivono i
+    /// default; un file mancante o corrotto non blocca l'avvio e produce
+    /// al piu un messaggio nella barra di stato.
+    pub fn with_config_path(config_path: Option<PathBuf>) -> Self {
         let mut state = AppState::new();
         let worker = match Worker::new() {
             Ok(w) => Some(w),
@@ -144,27 +172,74 @@ impl App {
                 None
             }
         };
+        // Caricamento delle impostazioni dal file di configurazione, se c'e.
+        let mut start_ip = "192.168.1.1".to_string();
+        let mut end_ip = "192.168.1.254".to_string();
+        let mut prefs = Preferences::default();
+        let mut only_alive = true;
+        let mut visible_columns = Settings::default().columns();
+        let mut messages: Vec<String> = Vec::new();
+        if let Some(path) = &config_path {
+            let (s, msg) = settings::load_from(path);
+            if let Some(m) = msg {
+                messages.push(m);
+            }
+            let (p, msg) = s.preferences();
+            if let Some(m) = msg {
+                messages.push(m);
+            }
+            // Calcolo i valori posseduti finche `s` e integro, poi muovo i campi.
+            let cols = s.columns();
+            let only = s.only_alive;
+            start_ip = s.start_ip;
+            end_ip = s.end_ip;
+            prefs = p;
+            only_alive = only;
+            visible_columns = cols;
+        }
+        state.set_only_alive(only_alive);
+        state.visible_columns = visible_columns;
+        if !messages.is_empty() {
+            let msg = messages.join(" ");
+            state.status_message = if state.status_message.is_empty() {
+                msg
+            } else {
+                format!("{} {msg}", state.status_message)
+            };
+        }
         Self {
             state,
             worker,
-            start_ip: "192.168.1.1".to_string(),
-            end_ip: "192.168.1.254".to_string(),
+            start_ip,
+            end_ip,
             search_text: String::new(),
-            prefs: Preferences {
-                timeout_ms: 1000,
-                threads: 200,
-                ports_text: "22,80,443".to_string(),
-            },
+            prefs: prefs.clone(),
+            config_path,
             export_open: false,
             export_path: default_export_path(),
             export_format: ExportFormat::Csv,
             prefs_open: false,
-            prefs_draft: Preferences {
-                timeout_ms: 1000,
-                threads: 200,
-                ports_text: "22,80,443".to_string(),
-            },
+            prefs_draft: prefs,
             prefs_error: String::new(),
+        }
+    }
+
+    /// Salva le impostazioni correnti sul file di configurazione. Gli errori
+    /// di salvataggio vanno in `status_message` senza panic. Se il percorso
+    /// non e determinabile non fa nulla.
+    fn save_settings(&mut self) {
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
+        let s = Settings::from_app(
+            &self.prefs,
+            &self.start_ip,
+            &self.end_ip,
+            self.state.only_alive,
+            &self.state.visible_columns,
+        );
+        if let Err(e) = settings::save_to(&path, &s) {
+            self.state.status_message = format!("Salvataggio preferenze fallito: {e}");
         }
     }
 
@@ -230,6 +305,7 @@ impl App {
                 .add_enabled(can_start, egui::Button::new("Avvia"))
                 .clicked()
             {
+                self.save_settings();
                 self.start_scan(ctx);
             }
             if ui
@@ -251,6 +327,7 @@ impl App {
             let mut only_alive = self.state.only_alive;
             if ui.checkbox(&mut only_alive, "Solo host vivi").changed() {
                 self.state.set_only_alive(only_alive);
+                self.save_settings();
             }
             ui.label("Cerca:");
             ui.text_edit_singleline(&mut self.search_text);
@@ -276,8 +353,12 @@ impl App {
                     }
                 }
                 // `AppState::toggle_column` ripristina l'ordine canonico.
+                let any_changed = !toggled.is_empty();
                 for col in toggled {
                     self.state.toggle_column(col);
+                }
+                if any_changed {
+                    self.save_settings();
                 }
             });
         });
@@ -491,6 +572,7 @@ impl App {
                             Ok(_) => {
                                 self.prefs = self.prefs_draft.clone();
                                 self.prefs_error.clear();
+                                self.save_settings();
                                 close_requested = true;
                             }
                             Err(e) => self.prefs_error = e,
@@ -571,14 +653,14 @@ mod tests {
 
     #[test]
     fn app_new_cerca_vuota() {
-        let app = App::new();
+        let app = App::with_config_path(None);
         assert!(app.search_text.is_empty());
         assert!(app.state.text_filter.is_empty());
     }
 
     #[test]
     fn app_new_inizializza_valori_di_default() {
-        let app = App::new();
+        let app = App::with_config_path(None);
         assert_eq!(app.start_ip, "192.168.1.1");
         assert_eq!(app.end_ip, "192.168.1.254");
         assert_eq!(app.prefs.timeout_ms, 1000);
@@ -594,7 +676,7 @@ mod tests {
 
     #[test]
     fn app_new_inizializza_dialoghi_chiusi() {
-        let app = App::new();
+        let app = App::with_config_path(None);
         assert!(!app.export_open);
         assert!(!app.prefs_open);
         assert!(app.prefs_error.is_empty());
@@ -661,7 +743,7 @@ mod tests {
 
     #[test]
     fn do_export_senza_righe_scive_file_con_solo_intestazione() {
-        let mut app = App::new();
+        let mut app = App::with_config_path(None);
         let path = std::env::temp_dir().join(format!(
             "rustscan_gui_export_test_vuoto_{}.csv",
             std::process::id()
@@ -677,7 +759,7 @@ mod tests {
 
     #[test]
     fn do_export_con_percorso_vuoto_segna_errore() {
-        let mut app = App::new();
+        let mut app = App::with_config_path(None);
         app.export_path = "   ".to_string();
         assert!(!app.do_export());
         assert_eq!(app.state.status_message, "Percorso di export vuoto.");
@@ -685,10 +767,56 @@ mod tests {
 
     #[test]
     fn do_export_su_percorso_non_valido_segna_errore() {
-        let mut app = App::new();
+        let mut app = App::with_config_path(None);
         // Una directory al posto del file: la creazione fallisce.
         app.export_path = std::env::temp_dir().to_string_lossy().into_owned();
         assert!(!app.do_export());
         assert!(app.state.status_message.starts_with("Export fallito:"));
+    }
+
+    #[test]
+    fn default_config_path_corrisponde_alle_variabili_ambiente() {
+        // Il calcolo reale vive solo in `default_config_path`: qui verifichiamo
+        // che resti coerente con `settings::config_path` e le variabili
+        // d'ambiente correnti, senza leggere ne scrivere alcun file.
+        let expected = settings::config_path(
+            std::env::var("HOME").ok().as_deref(),
+            std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
+            cfg!(target_os = "macos"),
+        );
+        assert_eq!(default_config_path(), expected);
+    }
+
+    #[test]
+    fn save_settings_senza_percorso_e_un_noop() {
+        let mut app = App::with_config_path(None);
+        // Con percorso `None` il salvataggio non deve toccare nessun file
+        // ne scrivere messaggi di errore.
+        app.save_settings();
+        assert!(app.config_path.is_none());
+        assert!(app.state.status_message.is_empty());
+    }
+
+    #[test]
+    fn with_config_path_carica_da_file_temporaneo() {
+        // Percorso univoco (pid + contatore) dentro la directory temporanea:
+        // nessun test tocca la cartella reale dell'utente.
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_gui_app_cfg_{}_{}", std::process::id(), n));
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).expect("cartella di test creata");
+        std::fs::write(
+            &path,
+            "timeout_ms = 500\nstart_ip = \"10.0.0.1\"\nend_ip = \"10.0.0.9\"\n",
+        )
+        .expect("file di test scritto");
+        let app = App::with_config_path(Some(path.clone()));
+        assert_eq!(app.start_ip, "10.0.0.1");
+        assert_eq!(app.end_ip, "10.0.0.9");
+        assert_eq!(app.prefs.timeout_ms, 500);
+        assert!(app.state.status_message.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

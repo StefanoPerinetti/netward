@@ -23,6 +23,33 @@ pub enum Column {
     Ports,
 }
 
+impl Column {
+    /// Nome mostrato nell'intestazione della tabella e usato come chiave
+    /// nel file di configurazione.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Column::Ip => "Ip",
+            Column::Status => "Stato",
+            Column::Rtt => "RTT",
+            Column::Hostname => "Hostname",
+            Column::Ports => "Porte",
+        }
+    }
+
+    /// Converte un nome in `Column`; `None` se il nome non corrisponde a
+    /// nessuna colonna nota (i nomi sono case-sensitive).
+    pub fn from_name(name: &str) -> Option<Column> {
+        match name {
+            "Ip" => Some(Column::Ip),
+            "Stato" => Some(Column::Status),
+            "RTT" => Some(Column::Rtt),
+            "Hostname" => Some(Column::Hostname),
+            "Porte" => Some(Column::Ports),
+            _ => None,
+        }
+    }
+}
+
 /// Tutte le colonne in ordine canonico (Ip, Stato, RTT, Hostname, Porte).
 /// Usato dal menu "Colonne" della GUI e per reinserire una colonna nella
 /// posizione corretta quando la si mostra di nuovo.
@@ -70,6 +97,18 @@ impl Preferences {
             ports,
             ..ScanConfig::default()
         })
+    }
+}
+
+impl Default for Preferences {
+    /// Valori predefiniti delle preferenze: timeout 1000 ms, 200 thread,
+    /// porte 22/80/443.
+    fn default() -> Self {
+        Self {
+            timeout_ms: 1000,
+            threads: 200,
+            ports_text: "22,80,443".to_string(),
+        }
     }
 }
 
@@ -680,5 +719,35 @@ mod tests {
         );
         // Ogni colonna compare una sola volta.
         assert_eq!(s.visible_columns.len(), 5);
+    }
+
+    #[test]
+    fn column_name_copre_tutte_le_varianti() {
+        assert_eq!(Column::Ip.name(), "Ip");
+        assert_eq!(Column::Status.name(), "Stato");
+        assert_eq!(Column::Rtt.name(), "RTT");
+        assert_eq!(Column::Hostname.name(), "Hostname");
+        assert_eq!(Column::Ports.name(), "Porte");
+    }
+
+    #[test]
+    fn column_from_name_converte_e_rifiuta_sconosciuti() {
+        assert_eq!(Column::from_name("Ip"), Some(Column::Ip));
+        assert_eq!(Column::from_name("Stato"), Some(Column::Status));
+        assert_eq!(Column::from_name("RTT"), Some(Column::Rtt));
+        assert_eq!(Column::from_name("Hostname"), Some(Column::Hostname));
+        assert_eq!(Column::from_name("Porte"), Some(Column::Ports));
+        // Nomi sconosciuti o con casse diverse: nessuno.
+        assert_eq!(Column::from_name("Banner"), None);
+        assert_eq!(Column::from_name(""), None);
+        assert_eq!(Column::from_name("ip"), None);
+    }
+
+    #[test]
+    fn preferences_default_ha_i_valori_attesi() {
+        let p = Preferences::default();
+        assert_eq!(p.timeout_ms, 1000);
+        assert_eq!(p.threads, 200);
+        assert_eq!(p.ports_text, "22,80,443");
     }
 }
