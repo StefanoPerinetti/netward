@@ -1,28 +1,248 @@
-use eframe::egui;
-use rustscan_core::{config::ScanConfig, result::ScanEvent};
-use std::net::IpAddr;
+//! Ponte tra il runtime tokio e la UI egui.
+//!
+//! `Worker` possiede il runtime multi-thread, avvia le scansioni tramite
+//! `start_scan`, inoltra gli eventi su un canale `std::sync::mpsc` (leggibile
+//! senza blocchi dal thread della UI) e richiede un repaint dopo ogni evento.
 
-/// Ponte tra il runtime tokio e la UI. Implementato in T3.2.
-pub struct Worker {}
+use eframe::egui;
+use rustscan_core::{
+    config::ScanConfig,
+    fetcher::Fetcher,
+    fetchers::{hostname::HostnameFetcher, ping::PingFetcher, ports::PortsFetcher},
+    result::ScanEvent,
+    scanner::start_scan,
+};
+use std::{
+    net::IpAddr,
+    sync::{
+        mpsc::{self, Receiver, Sender},
+        Arc,
+    },
+};
+
+/// Closure che interrompe la scansione in corso. E' salvata come closure perche
+/// il crate gui non dipende da tokio-util e non puo nominare direttamente
+/// `CancellationToken` (vedi regola 4 di AGENTS.md).
+type CancelScan = Box<dyn Fn() + Send + Sync>;
+
+/// Ponte tra il runtime tokio e la UI: possiede il runtime, il receiver degli
+/// eventi e il mezzo per cancellare la scansione in corso.
+pub struct Worker {
+    rt: tokio::runtime::Runtime,
+    rx: Option<Receiver<ScanEvent>>,
+    cancel_scan: Option<CancelScan>,
+}
 
 impl Worker {
     /// Crea il runtime tokio multi-thread.
     pub fn new() -> Result<Self, std::io::Error> {
-        todo!()
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        Ok(Self {
+            rt,
+            rx: None,
+            cancel_scan: None,
+        })
     }
 
     /// Avvia una scansione (cancella quella precedente, se attiva).
+    ///
+    /// Entra nel runtime, chiama `start_scan` con i tre fetcher (ping,
+    /// hostname, ports, in questo ordine) e spawna un task che inoltra ogni
+    /// evento sul canale `std` interno, richiedendo un repaint della UI dopo
+    /// ciascuno. Ogni scansione riceve un canale nuovo: gli eventi residui
+    /// della precedente vengono scartati quando il vecchio receiver cade.
     pub fn start(&mut self, targets: Vec<IpAddr>, config: ScanConfig, ctx: egui::Context) {
-        todo!()
+        // Cancella la scansione precedente: i suoi eventi non arrivano piu.
+        if let Some(cancel) = self.cancel_scan.as_ref() {
+            cancel();
+        }
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        let fetchers: Vec<Arc<dyn Fetcher>> = vec![
+            Arc::new(PingFetcher),
+            Arc::new(HostnameFetcher),
+            Arc::new(PortsFetcher),
+        ];
+        let _guard = self.rt.enter();
+        let handle = start_scan(targets, config, fetchers);
+        let cancel = handle.cancel.clone();
+        self.cancel_scan = Some(Box::new(move || cancel.cancel()));
+        tokio::spawn(forward_events(handle.events, tx, ctx));
     }
 
     /// Richiede l'interruzione della scansione in corso.
     pub fn stop(&self) {
-        todo!()
+        if let Some(cancel) = self.cancel_scan.as_ref() {
+            cancel();
+        }
     }
 
     /// Restituisce al massimo `max` eventi, senza bloccare.
     pub fn poll(&mut self, max: usize) -> Vec<ScanEvent> {
-        todo!()
+        let mut events = Vec::new();
+        let Some(rx) = self.rx.as_mut() else {
+            return events;
+        };
+        while events.len() < max {
+            match rx.try_recv() {
+                Ok(event) => events.push(event),
+                Err(_) => break,
+            }
+        }
+        events
+    }
+}
+
+/// Inoltra ogni evento dal canale tokio al canale `std`, richiedendo un
+/// repaint della UI dopo ogni evento. Si ferma quando il receiver viene
+/// chiuso (errore di invio).
+async fn forward_events(
+    mut events: tokio::sync::mpsc::Receiver<ScanEvent>,
+    tx: Sender<ScanEvent>,
+    ctx: egui::Context,
+) {
+    while let Some(event) = events.recv().await {
+        if tx.send(event).is_err() {
+            break;
+        }
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustscan_core::target::parse_targets;
+    use std::time::{Duration, Instant};
+
+    /// Cicla `poll` fino a quando il predicato e soddisfatto o scade la
+    /// scadenza; restituisce tutti gli eventi raccolti.
+    fn poll_until(
+        worker: &mut Worker,
+        deadline: Duration,
+        predicate: impl Fn(&ScanEvent) -> bool,
+    ) -> Vec<ScanEvent> {
+        let start = Instant::now();
+        let mut events = Vec::new();
+        while start.elapsed() < deadline {
+            events.extend(worker.poll(64));
+            if events.iter().any(&predicate) {
+                return events;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        events
+    }
+
+    #[test]
+    fn new_crea_il_runtime() {
+        assert!(Worker::new().is_ok());
+    }
+
+    #[test]
+    fn start_e_poll_riceve_host_done_e_finished_su_loopback() {
+        let mut worker = Worker::new().expect("il runtime deve crearsi");
+        let ctx = egui::Context::default();
+        worker.start(
+            vec![IpAddr::from([127, 0, 0, 1])],
+            ScanConfig::default(),
+            ctx,
+        );
+        let events = poll_until(&mut worker, Duration::from_secs(5), |event| {
+            matches!(event, ScanEvent::Finished)
+        });
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ScanEvent::Finished)),
+            "Finished deve arrivare entro 5 secondi"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ScanEvent::HostDone(_))),
+            "deve arrivare almeno un HostDone"
+        );
+    }
+
+    #[test]
+    fn stop_termina_la_scansione_entro_due_secondi() {
+        let mut worker = Worker::new().expect("il runtime deve crearsi");
+        let targets = parse_targets("127.0.0.0/16").expect("target validi");
+        let ctx = egui::Context::default();
+        worker.start(targets, ScanConfig::default(), ctx);
+        std::thread::sleep(Duration::from_millis(100));
+        worker.stop();
+        let events = poll_until(&mut worker, Duration::from_secs(2), |event| {
+            matches!(event, ScanEvent::Finished)
+        });
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ScanEvent::Finished)),
+            "Finished deve arrivare entro 2 secondi dopo lo stop"
+        );
+    }
+
+    #[test]
+    fn poll_non_supera_il_limite_max() {
+        let mut worker = Worker::new().expect("il runtime deve crearsi");
+        assert!(worker.poll(0).is_empty(), "max=0 non deve produrre eventi");
+        let ctx = egui::Context::default();
+        worker.start(
+            vec![IpAddr::from([127, 0, 0, 1])],
+            ScanConfig::default(),
+            ctx,
+        );
+        let start = Instant::now();
+        let mut finished = false;
+        while start.elapsed() < Duration::from_secs(5) && !finished {
+            let batch = worker.poll(1);
+            assert!(
+                batch.len() <= 1,
+                "poll(1) ha restituito {} eventi",
+                batch.len()
+            );
+            finished = batch
+                .iter()
+                .any(|event| matches!(event, ScanEvent::Finished));
+            if batch.is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(finished, "Finished deve arrivare entro 5 secondi");
+    }
+
+    #[test]
+    fn nuova_start_cancella_la_scansione_precedente() {
+        let mut worker = Worker::new().expect("il runtime deve crearsi");
+        let ctx = egui::Context::default();
+        // Prima scansione: 254 target, improbabile che finisca in 50 ms.
+        let targets = parse_targets("127.0.0.1-127.0.0.254").expect("target validi");
+        worker.start(targets, ScanConfig::default(), ctx.clone());
+        std::thread::sleep(Duration::from_millis(50));
+        // Seconda scansione: sostituisce la prima, che viene cancellata.
+        worker.start(
+            vec![IpAddr::from([127, 0, 0, 1])],
+            ScanConfig::default(),
+            ctx,
+        );
+        let events = poll_until(&mut worker, Duration::from_secs(5), |event| {
+            matches!(event, ScanEvent::Finished)
+        });
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ScanEvent::Finished)),
+            "la seconda scansione deve completare entro 5 secondi"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ScanEvent::HostDone(_))),
+            "deve arrivare almeno un HostDone"
+        );
     }
 }
