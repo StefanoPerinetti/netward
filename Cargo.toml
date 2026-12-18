@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/cli", "crates/gui"]
 # Aggiungere "crates/cli" in Fase 2 e "crates/gui" in Fase 3
 
 [workspace.package]

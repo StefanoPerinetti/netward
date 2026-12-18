@@ -20,7 +20,12 @@ Leggi sempre docs/SPEC.md e docs/TASKS.md prima di iniziare.
 12. Nella Fase 2 puoi modificare solo crates/cli/**. Il crate core e congelato:
     se serve un cambio in core, fermati e chiedi.
 13. Output utile (tabella, risultati) su stdout; barra di avanzamento, log ed errori su stderr.
-
+14. Prima di `make check` esegui sempre `make fix` (formatta il codice).stderr.
+15. Nella Fase 3 puoi modificare solo crates/gui/**. core e cli sono congelati.
+16. state.rs non importa egui/eframe: solo logica pura e testabile.
+17. update() non deve mai bloccare: niente sleep, niente recv bloccante, niente I/O di rete.
+18. Usa solo API di egui/eframe presenti nella versione in Cargo.toml. Se non sei
+    sicuro di una firma, dillo e chiedi un esempio: non inventarla.
 ## Stile
 - Preferisci tipi posseduti e Arc a riferimenti con lifetime espliciti.
 - Funzioni brevi (max ~40 righe). Nomi in inglese, commenti e doc in italiano.
