@@ -15,5 +15,5 @@
 - [x] T3.1 logica di stato (state.rs)
 - [x] T3.2 ponte con il runtime (worker.rs)
 - [x] T3.3 finestra, controlli e tabella
-- [ ] T3.4 ordinamento, filtri e colonne
+- [x] T3.4 ordinamento, filtri e colonne
 - [ ] T3.5 export e preferenze
