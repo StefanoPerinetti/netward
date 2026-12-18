@@ -25,6 +25,17 @@ pub enum Column {
     Ports,
 }
 
+/// Tutte le colonne in ordine canonico (Ip, Stato, RTT, Hostname, Porte).
+/// Usato dal menu "Colonne" della GUI e per reinserire una colonna nella
+/// posizione corretta quando la si mostra di nuovo.
+pub const ALL_COLUMNS: [Column; 5] = [
+    Column::Ip,
+    Column::Status,
+    Column::Rtt,
+    Column::Hostname,
+    Column::Ports,
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortDir {
     Asc,
@@ -216,6 +227,24 @@ impl AppState {
     pub fn set_text_filter(&mut self, s: String) {
         self.text_filter = s;
         self.dirty = true;
+    }
+    /// Mostra o nasconde una colonna in `visible_columns`, mantenendo
+    /// l'ordine canonico (Ip, Stato, RTT, Hostname, Porte). Almeno una
+    /// colonna resta sempre visibile: nascondere l'ultima e un no-op.
+    pub fn toggle_column(&mut self, col: Column) {
+        if let Some(pos) = self.visible_columns.iter().position(|&c| c == col) {
+            if self.visible_columns.len() > 1 {
+                self.visible_columns.remove(pos);
+            }
+        } else {
+            self.visible_columns.push(col);
+        }
+        self.visible_columns.sort_by_key(|c| {
+            ALL_COLUMNS
+                .iter()
+                .position(|&a| a == *c)
+                .unwrap_or(usize::MAX)
+        });
     }
 }
 
@@ -573,5 +602,85 @@ mod tests {
         assert_eq!(s.phase, ScanPhase::Idle);
         s.apply_event(ScanEvent::Progress { done: 3, total: 10 });
         assert_eq!((s.done, s.total), (3, 10));
+    }
+
+    #[test]
+    fn toggle_column_mantiene_ordine_canonico_e_al_meno_una() {
+        let mut s = AppState::new();
+        // Nasconde una colonna centrale.
+        s.toggle_column(Column::Rtt);
+        assert_eq!(
+            s.visible_columns,
+            vec![Column::Ip, Column::Status, Column::Hostname, Column::Ports]
+        );
+        // La riattiva: rientra nella posizione canonica, non in coda.
+        s.toggle_column(Column::Rtt);
+        assert_eq!(
+            s.visible_columns,
+            vec![
+                Column::Ip,
+                Column::Status,
+                Column::Rtt,
+                Column::Hostname,
+                Column::Ports
+            ]
+        );
+        // Almeno una colonna resta sempre visibile.
+        s.visible_columns = vec![Column::Ip];
+        s.toggle_column(Column::Ip);
+        assert_eq!(s.visible_columns, vec![Column::Ip]);
+    }
+
+    #[test]
+    fn toggle_column_nascondere_l_ultima_colonna_e_un_no_op() {
+        let mut s = AppState::new();
+        s.visible_columns = vec![Column::Ports];
+        // Nascondere l'unica colonna visibile non ha effetto.
+        s.toggle_column(Column::Ports);
+        assert_eq!(s.visible_columns, vec![Column::Ports]);
+        // Anche se ripetuto.
+        s.toggle_column(Column::Ports);
+        assert_eq!(s.visible_columns, vec![Column::Ports]);
+    }
+
+    #[test]
+    fn toggle_column_riattiva_in_posizione_canonica_anche_da_unica_colonna() {
+        let mut s = AppState::new();
+        // Nasconde Ip, Stato, RTT, Hostname: resta solo Ports.
+        for col in [Column::Ip, Column::Status, Column::Rtt, Column::Hostname] {
+            s.toggle_column(col);
+        }
+        assert_eq!(s.visible_columns, vec![Column::Ports]);
+        // Riattiva Ip: deve essere la prima, non in coda.
+        s.toggle_column(Column::Ip);
+        assert_eq!(s.visible_columns, vec![Column::Ip, Column::Ports]);
+        // Riattiva Stato: tra Ip e Ports.
+        s.toggle_column(Column::Status);
+        assert_eq!(
+            s.visible_columns,
+            vec![Column::Ip, Column::Status, Column::Ports]
+        );
+    }
+
+    #[test]
+    fn toggle_column_ripetuti_non_producono_duplicati() {
+        let mut s = AppState::new();
+        // Nascondi e riattiva piu volte la stessa colonna.
+        for _ in 0..3 {
+            s.toggle_column(Column::Hostname);
+            s.toggle_column(Column::Hostname);
+        }
+        assert_eq!(
+            s.visible_columns,
+            vec![
+                Column::Ip,
+                Column::Status,
+                Column::Rtt,
+                Column::Hostname,
+                Column::Ports
+            ]
+        );
+        // Ogni colonna compare una sola volta.
+        assert_eq!(s.visible_columns.len(), 5);
     }
 }

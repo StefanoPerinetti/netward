@@ -3,7 +3,7 @@
 //! Nessuna logica di filtro o ordinamento qui: vive tutta in `state.rs`.
 
 use crate::state::{
-    build_target_string, cell_text, AppState, Column, Preferences, ScanPhase, SortDir,
+    build_target_string, cell_text, AppState, Column, Preferences, ScanPhase, SortDir, ALL_COLUMNS,
 };
 use crate::worker::Worker;
 use eframe::egui;
@@ -30,16 +30,6 @@ fn column_name(col: Column) -> &'static str {
     }
 }
 
-/// Colonne in ordine canonico: usato dal menu "Colonne" e per reinserire
-/// una colonna nella posizione corretta quando la si mostra di nuovo.
-const ALL_COLUMNS: [Column; 5] = [
-    Column::Ip,
-    Column::Status,
-    Column::Rtt,
-    Column::Hostname,
-    Column::Ports,
-];
-
 /// Stringa descrittiva delle colonne visibili: entra nell'id della tabella
 /// cosi ogni combinazione di colonne ricorda le proprie larghezze.
 fn columns_signature(columns: &[Column]) -> String {
@@ -48,24 +38,6 @@ fn columns_signature(columns: &[Column]) -> String {
         .map(|c| column_name(*c))
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// Mostra/annulla una colonna in `visible_columns`, mantenendo l'ordine
-/// canonico. Almeno una colonna resta sempre visibile.
-fn toggle_column(visible: &mut Vec<Column>, col: Column) {
-    if let Some(pos) = visible.iter().position(|&c| c == col) {
-        if visible.len() > 1 {
-            visible.remove(pos);
-        }
-    } else {
-        visible.push(col);
-    }
-    visible.sort_by_key(|c| {
-        ALL_COLUMNS
-            .iter()
-            .position(|&a| a == *c)
-            .unwrap_or(usize::MAX)
-    });
 }
 
 /// Definizione della colonna: larghezza iniziale e minima ragionevole.
@@ -286,17 +258,26 @@ impl App {
                 self.state.set_text_filter(self.search_text.clone());
             }
             ui.menu_button("Colonne", |ui| {
-                let only_one = self.state.visible_columns.len() <= 1;
+                // I cambi vengono raccolti dentro il ciclo e applicati dopo,
+                // per evitare conflitti di borrow su `visible_columns`.
+                let mut toggled: Vec<Column> = Vec::new();
                 for &col in ALL_COLUMNS.iter() {
-                    let mut visible = self.state.visible_columns.contains(&col);
-                    // Almeno una colonna resta sempre visibile.
-                    let enabled = visible || !only_one;
+                    let is_visible = self.state.visible_columns.contains(&col);
+                    // La checkbox si blocca solo se la colonna e visibile ed
+                    // e l'unica visibile: le colonne nascoste restano sempre
+                    // riattivabili.
+                    let locked = is_visible && self.state.visible_columns.len() == 1;
+                    let mut checked = is_visible;
                     if ui
-                        .add_enabled(enabled, egui::Checkbox::new(&mut visible, column_name(col)))
+                        .add_enabled(!locked, egui::Checkbox::new(&mut checked, column_name(col)))
                         .changed()
                     {
-                        toggle_column(&mut self.state.visible_columns, col);
+                        toggled.push(col);
                     }
+                }
+                // `AppState::toggle_column` ripristina l'ordine canonico.
+                for col in toggled {
+                    self.state.toggle_column(col);
                 }
             });
         });
@@ -586,38 +567,6 @@ mod tests {
             columns_signature(&[Column::Ip, Column::Ports]),
             columns_signature(&[Column::Ports, Column::Ip])
         );
-    }
-
-    #[test]
-    fn toggle_column_mantiene_ordine_canonico_e_al_meno_una() {
-        let mut vis = vec![
-            Column::Ip,
-            Column::Status,
-            Column::Rtt,
-            Column::Hostname,
-            Column::Ports,
-        ];
-        toggle_column(&mut vis, Column::Rtt);
-        assert_eq!(
-            vis,
-            vec![Column::Ip, Column::Status, Column::Hostname, Column::Ports]
-        );
-        // Ri-mostrata: rientra nella posizione canonica, non in coda.
-        toggle_column(&mut vis, Column::Rtt);
-        assert_eq!(
-            vis,
-            vec![
-                Column::Ip,
-                Column::Status,
-                Column::Rtt,
-                Column::Hostname,
-                Column::Ports
-            ]
-        );
-        // Almeno una colonna resta sempre visibile.
-        let mut one = vec![Column::Ip];
-        toggle_column(&mut one, Column::Ip);
-        assert_eq!(one, vec![Column::Ip]);
     }
 
     #[test]
