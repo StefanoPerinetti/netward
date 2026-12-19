@@ -60,7 +60,7 @@ Task per il modello:
       fetcher finti (il test attuale scansiona una /16 con i fetcher di rete
       veri e fallisce con `ulimit -n 256`, il limite predefinito di macOS)
 - [x] T4.1-fix5 Messaggio su una sola riga, in italiano, per `config.toml` non valido
-- [ ] Commit di T4.1 (solo con `make check` verde anche con `ulimit -n 256`,
+- [x] Commit di T4.1 (solo con `make check` verde anche con `ulimit -n 256`,
       ripetuto 5 volte)
 - [ ] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS)
 - [ ] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
