@@ -65,7 +65,24 @@ Task per il modello:
 - [x] T4.2-pre Rinominare `fetchers/mac.rs` (codice ICMP della Fase 1) in
       `fetchers/icmp.rs` e aggiornare `#[path]` in `ping.rs`; libera il nome `mac.rs`
       per il MacFetcher (a mano, commit separato)
-- [ ] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS)
+- [x] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS). Parsing provato sugli output
+      reali; verifica su LAN PENDENTE (vedi T4.2-bis)
+- [ ] T4.2-fix Test `#[ignore]` indipendente dalla rete: IP da `RUSTSCAN_TEST_IP`,
+      output grezzo di `arp` nel messaggio di errore, warm-up solo nel test
+- [ ] T4.2-bis (decisione, dopo la Fase 4) Causa individuata: macOS 27 limita per
+      scelta di privacy la lettura dei MAC degli altri host (tabella ARP) ai
+      processi senza l'entitlement com.apple.developer.networking.topology-observation
+      (restricted: serve un bundle .app firmato con un profilo di provisioning).
+      Spiega perche arp/netstat lanciati da un nostro binario vedono una tabella vuota,
+      mentre gli stessi comandi sotto Python (programma Apple) la vedono. Mac di
+      sviluppo: macOS 27.3 (build 26C62). Opzioni:
+      A) accettare che il MAC sia "se disponibile" (macOS <= 26, altri sistemi);
+      B) bundle .app firmato con l'entitlement (richiede un account Apple Developer
+         e il profilo; da verificare i requisiti);
+      C) importare l'output di `arp -an` lanciato dall'utente in Terminale
+         (`arp -an | rustscan-ip --arp-stdin ...`): i processi Apple lanciati da
+         Terminale vedono la tabella, il nostro programma la riceve da stdin;
+      D) MAC da NetBIOS node status (vedi T4.5) per gli host che rispondono.
 - [ ] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il
       socket con `std::io::Read`
 - [ ] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
