@@ -9,11 +9,10 @@ use std::time::{Duration, Instant};
 
 // Modulo a basso livello per il ping ICMP: unico punto del crate dove e
 // concesso `unsafe` (regola 6 di AGENTS.md). Dichiarato con #[path] per
-// puntare a fetchers/mac.rs senza toccare fetchers/mod.rs.
-#[path = "mac.rs"]
-mod mac;
-
-use mac::ProbeOutcome;
+// puntare a fetchers/icmp.rs senza toccare fetchers/mod.rs.
+#[path = "icmp.rs"]
+mod icmp;
+use icmp::ProbeOutcome;
 
 /// Verifica se l'host risponde (ICMP non privilegiato, fallback TCP).
 pub struct PingFetcher;
@@ -45,7 +44,7 @@ impl Fetcher for PingFetcher {
 async fn icmp_probe(ipv4: Ipv4Addr, ctx: &ScanContext) -> ProbeOutcome {
     let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
     let cancel = ctx.cancel.clone();
-    let probe = tokio::task::spawn_blocking(move || mac::icmp_ping(ipv4, timeout));
+    let probe = tokio::task::spawn_blocking(move || icmp::icmp_ping(ipv4, timeout));
     tokio::select! {
         joined = probe => joined.unwrap_or(ProbeOutcome::TimedOut),
         _ = cancel.cancelled() => ProbeOutcome::TimedOut,
