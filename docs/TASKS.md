@@ -62,7 +62,12 @@ Task per il modello:
 - [x] T4.1-fix5 Messaggio su una sola riga, in italiano, per `config.toml` non valido
 - [x] Commit di T4.1 (solo con `make check` verde anche con `ulimit -n 256`,
       ripetuto 5 volte)
+- [x] T4.2-pre Rinominare `fetchers/mac.rs` (codice ICMP della Fase 1) in
+      `fetchers/icmp.rs` e aggiornare `#[path]` in `ping.rs`; libera il nome `mac.rs`
+      per il MacFetcher (a mano, commit separato)
 - [ ] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS)
+- [ ] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il
+      socket con `std::io::Read`
 - [ ] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
       (dipende da T4.2 e da T4.S3)
 - [ ] T4.4 `fetchers/banner.rs`: banner dei servizi e web server (solo HTTP)

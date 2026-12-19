@@ -2,7 +2,7 @@
 //!
 //! Questo e l'unico file del crate in cui e concesso `unsafe` (regola 6 di
 //! AGENTS.md): serve esclusivamente per leggere i byte che il kernel scrive
-//! nel buffer `MaybeUninit` dopo una chamada a `recv_from`.
+//! nel buffer `MaybeUninit` dopo una chimata a `recv_from`.
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::io::{ErrorKind, Result as IoResult};

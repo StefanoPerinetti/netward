@@ -14,7 +14,8 @@ Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
    esplicitamente. Se pensi serva altro, fermati e chiedi.
 4. Nessuna nuova dipendenza: le aggiunge l'utente in Cargo.toml.
 5. Vietati unwrap() ed expect() fuori dai test. Usa Result e CoreError.
-6. Vietato unsafe, ovunque.
+6. Vietato unsafe. Unica eccezione: crates/core/src/fetchers/icmp.rs (lettura dal
+   socket ICMP). Non aggiungere unsafe in nessun altro file.
 7. Codice async con tokio. Mai operazioni bloccanti nel runtime (usa spawn_blocking).
 8. Ogni funzione pubblica ha un doc comment (///) e almeno un test.
 9. Scrivi PRIMA i test dal criterio di accettazione, POI l'implementazione.
@@ -26,6 +27,9 @@ Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
     riporta l'errore completo.
 13. Se non conosci con certezza l'API di un crate, dillo: non inventarla.
 14. Non cancellare ne indebolire test esistenti per farli passare.
+15. Se un file indicato come "nuovo" nel task esiste gia, oppure se un file non
+    consentito deve cambiare perche il task compili, FERMATI e spiega il
+    conflitto: non sovrascrivere e non aggirare con attributi come allow(...).
 
 ## 2. Cosa si puo modificare, per fase
 
