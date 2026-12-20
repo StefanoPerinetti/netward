@@ -7,8 +7,7 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
-// Modulo a basso livello per il ping ICMP: unico punto del crate dove e
-// concesso `unsafe` (regola 6 di AGENTS.md). Dichiarato con #[path] per
+// Modulo a basso livello per il ping ICMP:
 // puntare a fetchers/icmp.rs senza toccare fetchers/mod.rs.
 #[path = "icmp.rs"]
 mod icmp;

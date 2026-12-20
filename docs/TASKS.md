@@ -46,7 +46,7 @@ Setup manuale (a carico dell'utente, prima dei task):
 
 - [x] T4.S1 Sostituire `AGENTS.md` e `docs/SPEC.md` con le versioni nuove
 - [x] T4.S2 Aggiungere `serde` e `toml` a `crates/gui/Cargo.toml`
-- [ ] T4.S3 Scaricare il registro OUI dell'IEEE e generare
+- [x] T4.S3 Scaricare il registro OUI dell'IEEE e generare
       `crates/core/data/oui.tsv` con `scripts/make_oui.py`
 - [x] T4.S4 `make fix && make check` e commit
 
@@ -67,7 +67,7 @@ Task per il modello:
       per il MacFetcher (a mano, commit separato)
 - [x] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS). Parsing provato sugli output
       reali; verifica su LAN PENDENTE (vedi T4.2-bis)
-- [ ] T4.2-fix Test `#[ignore]` indipendente dalla rete: IP da `RUSTSCAN_TEST_IP`,
+- [x] T4.2-fix Test `#[ignore]` indipendente dalla rete: IP da `RUSTSCAN_TEST_IP`,
       output grezzo di `arp` nel messaggio di errore, warm-up solo nel test
 - [ ] T4.2-bis (decisione, dopo la Fase 4) Causa individuata: macOS 27 limita per
       scelta di privacy la lettura dei MAC degli altri host (tabella ARP) ai
@@ -83,9 +83,9 @@ Task per il modello:
          (`arp -an | rustscan-ip --arp-stdin ...`): i processi Apple lanciati da
          Terminale vedono la tabella, il nostro programma la riceve da stdin;
       D) MAC da NetBIOS node status (vedi T4.5) per gli host che rispondono.
-- [ ] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il
+- [x] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il
       socket con `std::io::Read`
-- [ ] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
+- [x] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
       (dipende da T4.2 e da T4.S3)
 - [ ] T4.4 `fetchers/banner.rs`: banner dei servizi e web server (solo HTTP)
 - [ ] T4.4b Colonne MAC, Vendor e Banner in export, CLI e GUI
