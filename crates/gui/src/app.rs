@@ -735,7 +735,10 @@ mod tests {
         let content = std::fs::read_to_string(&path).expect("file leggibile");
         std::fs::remove_file(&path).ok();
         let lines: Vec<&str> = content.lines().collect();
-        assert_eq!(lines[0], "ip,alive,rtt_ms,hostname,open_ports");
+        assert_eq!(
+            lines[0],
+            "ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner"
+        );
         assert_eq!(lines.len(), 3);
         assert!(lines[1].starts_with("10.0.0.1,"));
         assert!(lines[2].starts_with("10.0.0.2,"));
@@ -753,7 +756,10 @@ mod tests {
         assert!(app.do_export());
         let content = std::fs::read_to_string(&path).expect("file leggibile");
         std::fs::remove_file(&path).ok();
-        assert_eq!(content, "ip,alive,rtt_ms,hostname,open_ports\n");
+        assert_eq!(
+            content,
+            "ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"
+        );
         assert!(app.state.status_message.contains("0 righe"));
     }
 

@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(code, 0);
         let content = std::fs::read_to_string(&path).expect("file creato a scansione finita");
         assert!(
-            content.starts_with("ip,alive,rtt_ms,hostname,open_ports\n"),
+            content.starts_with("ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"),
             "intestazione CSV: {content}"
         );
         assert!(content.contains("127.0.0.1"), "host presente: {content}");

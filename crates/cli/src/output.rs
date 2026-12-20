@@ -8,13 +8,31 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Intestazioni delle colonne della tabella dei risultati.
-const HEADERS: [&str; 5] = ["IP", "Stato", "RTT (ms)", "Hostname", "Porte aperte"];
+const HEADERS: [&str; 8] = [
+    "IP",
+    "Stato",
+    "RTT (ms)",
+    "Hostname",
+    "Porte aperte",
+    "MAC",
+    "Vendor",
+    "Banner",
+];
 
 /// Valore mostrato nelle celle quando il dato non e disponibile.
 const EMPTY: &str = "-";
 
-/// Costruisce le righe della tabella (IP, Stato, RTT, Hostname, Porte).
-/// Di default include solo gli host vivi; con `show_dead` anche i morti.
+/// Lunghezza massima del banner nella tabella: oltre questa soglia il testo
+/// viene troncato e seguito da "...".
+const BANNER_MAX: usize = 40;
+
+/// Indice a partire dal quale le colonne sono opzionali (MAC, Vendor,
+/// Banner): vengono omesse dalla tabella se vuote in tutte le righe.
+const OPTIONAL_FROM: usize = 5;
+
+/// Costruisce le righe della tabella (IP, Stato, RTT, Hostname, Porte, MAC,
+/// Vendor, Banner). Di default include solo gli host vivi; con `show_dead`
+/// anche i morti.
 pub fn format_rows(results: &[HostResult], show_dead: bool) -> Vec<Vec<String>> {
     results
         .iter()
@@ -23,7 +41,8 @@ pub fn format_rows(results: &[HostResult], show_dead: bool) -> Vec<Vec<String>> 
         .collect()
 }
 
-/// Una riga per host: IP, Stato, RTT (ms), Hostname, Porte aperte.
+/// Una riga per host: IP, Stato, RTT (ms), Hostname, Porte aperte, MAC,
+/// Vendor, Banner.
 fn row_for(result: &HostResult) -> Vec<String> {
     let stato = if result.is_alive() { "vivo" } else { "morto" };
     vec![
@@ -32,6 +51,9 @@ fn row_for(result: &HostResult) -> Vec<String> {
         rtt_cell(result),
         hostname_cell(result),
         ports_cell(result),
+        mac_cell(result),
+        vendor_cell(result),
+        banner_cell(result),
     ]
 }
 
@@ -63,14 +85,93 @@ fn ports_cell(result: &HostResult) -> String {
     }
 }
 
-/// Stampa la tabella dei risultati su stdout.
+/// MAC dell'host; "-" se non disponibile.
+fn mac_cell(result: &HostResult) -> String {
+    text_cell(result, "mac")
+}
+
+/// Vendor del MAC; "-" se non disponibile.
+fn vendor_cell(result: &HostResult) -> String {
+    text_cell(result, "vendor")
+}
+
+/// Banner del servizio; "-" se non disponibile. Un testo piu lungo di
+/// `BANNER_MAX` caratteri viene troncato e seguito da "...".
+fn banner_cell(result: &HostResult) -> String {
+    match result.values.get("banner") {
+        Some(FetchValue::Text(text)) => truncate(text, BANNER_MAX),
+        _ => EMPTY.to_string(),
+    }
+}
+
+/// Testo di un fetcher; "-" se assente, non disponibile o in errore.
+fn text_cell(result: &HostResult, key: &str) -> String {
+    match result.values.get(key) {
+        Some(FetchValue::Text(text)) => text.clone(),
+        _ => EMPTY.to_string(),
+    }
+}
+
+/// Tronca `text` a `max` caratteri (contati per carattere, non per byte);
+/// se il testo e piu lungo aggiunge "..." in coda.
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        let head: String = text.chars().take(max).collect();
+        format!("{head}...")
+    }
+}
+
+/// Stampa la tabella dei risultati su stdout. Le colonne opzionali (MAC,
+/// Vendor, Banner) vuote in tutte le righe non vengono mostrate, cosi su un
+/// Mac dove il MAC non e disponibile la tabella resta leggibile.
 pub fn print_table(results: &[HostResult], show_dead: bool) {
+    let (headers, rows) = drop_empty_optional_columns(
+        HEADERS.iter().map(|&header| header.to_string()).collect(),
+        format_rows(results, show_dead),
+    );
     let mut table = Table::new();
-    table.set_header(HEADERS);
-    for row in format_rows(results, show_dead) {
+    table.set_header(headers);
+    for row in rows {
         table.add_row(row);
     }
     println!("{table}");
+}
+
+/// Rimuove da `headers` e `rows` le colonne opzionali (indice >= 5: MAC,
+/// Vendor, Banner) che contengono `EMPTY` ("-") in tutte le righe. E una
+/// funzione pura: le prime 5 colonne non vengono mai toccate e l'ordine
+/// delle colonne rimanenti e preservato. Se non ci sono righe, tutte le
+/// colonne opzionali sono considerate vuote e rimosse.
+pub fn drop_empty_optional_columns(
+    headers: Vec<String>,
+    rows: Vec<Vec<String>>,
+) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut keep = vec![true; headers.len()];
+    for (index, slot) in keep.iter_mut().enumerate().skip(OPTIONAL_FROM) {
+        let all_empty = rows
+            .iter()
+            .all(|row| row.get(index).map(String::as_str) == Some(EMPTY));
+        *slot = !all_empty;
+    }
+    let headers = headers
+        .into_iter()
+        .zip(&keep)
+        .filter(|(_, keep)| **keep)
+        .map(|(header, _)| header)
+        .collect();
+    let rows = rows
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .zip(&keep)
+                .filter(|(_, keep)| **keep)
+                .map(|(cell, _)| cell)
+                .collect()
+        })
+        .collect();
+    (headers, rows)
 }
 
 /// Stampa su stderr il riepilogo finale: "N host vivi su M scansionati in X.Xs".
@@ -165,6 +266,9 @@ mod tests {
                 "12".to_string(),
                 "host.local".to_string(),
                 "22,80".to_string(),
+                "-".to_string(),
+                "-".to_string(),
+                "-".to_string(),
             ]]
         );
     }
@@ -187,6 +291,9 @@ mod tests {
                 "-".to_string(),
                 "-".to_string(),
                 "-".to_string(),
+                "-".to_string(),
+                "-".to_string(),
+                "-".to_string(),
             ]]
         );
     }
@@ -205,6 +312,94 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0][3], "-", "hostname assente");
         assert_eq!(rows[0][4], "-", "nessuna porta aperta");
+        assert_eq!(rows[0][5], "-", "mac assente");
+        assert_eq!(rows[0][6], "-", "vendor assente");
+        assert_eq!(rows[0][7], "-", "banner assente");
+    }
+
+    #[test]
+    fn format_rows_aggiunge_mac_vendor_e_banner() {
+        let results = vec![result(
+            [10, 0, 0, 1],
+            vec![
+                ("ping", FetchValue::Alive { rtt_ms: 1 }),
+                ("mac", FetchValue::Text("aa:bb:cc:dd:ee:ff".to_string())),
+                ("vendor", FetchValue::Text("Apple".to_string())),
+                ("banner", FetchValue::Text("80: nginx".to_string())),
+            ],
+        )];
+        let rows = format_rows(&results, false);
+        assert_eq!(rows[0].len(), 8);
+        assert_eq!(rows[0][5], "aa:bb:cc:dd:ee:ff");
+        assert_eq!(rows[0][6], "Apple");
+        assert_eq!(rows[0][7], "80: nginx");
+    }
+
+    #[test]
+    fn banner_lungo_troncato_a_quaranta_caratteri_con_puntini() {
+        let long = "x".repeat(50);
+        let results = vec![result(
+            [10, 0, 0, 1],
+            vec![
+                ("ping", FetchValue::Alive { rtt_ms: 1 }),
+                ("banner", FetchValue::Text(long)),
+            ],
+        )];
+        let rows = format_rows(&results, false);
+        assert_eq!(rows[0][7], format!("{}...", "x".repeat(BANNER_MAX)));
+        assert_eq!(rows[0][7].chars().count(), BANNER_MAX + 3);
+    }
+
+    /// Intestazioni della tabella come stringhe possedute.
+    fn headers_owned() -> Vec<String> {
+        HEADERS.iter().map(|&header| header.to_string()).collect()
+    }
+
+    #[test]
+    fn drop_colonne_opzionali_tutte_vuote_torna_a_cinque() {
+        let rows = vec![vec![EMPTY.to_string(); 8], vec![EMPTY.to_string(); 8]];
+        let (headers, rows) = drop_empty_optional_columns(headers_owned(), rows);
+        assert_eq!(headers.len(), 5);
+        assert_eq!(headers[4], "Porte aperte");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.len() == 5));
+    }
+
+    #[test]
+    fn drop_colonne_opzionali_solo_banner_piena() {
+        let mut row = vec![EMPTY.to_string(); 8];
+        row[7] = "80: nginx".to_string();
+        let (headers, rows) = drop_empty_optional_columns(headers_owned(), vec![row]);
+        assert_eq!(
+            headers,
+            vec![
+                "IP".to_string(),
+                "Stato".to_string(),
+                "RTT (ms)".to_string(),
+                "Hostname".to_string(),
+                "Porte aperte".to_string(),
+                "Banner".to_string(),
+            ]
+        );
+        assert_eq!(rows[0].len(), 6);
+        assert_eq!(rows[0][5], "80: nginx");
+    }
+
+    #[test]
+    fn drop_colonne_opzionali_nessuna_riga_torna_a_cinque() {
+        let (headers, rows) = drop_empty_optional_columns(headers_owned(), vec![]);
+        assert_eq!(headers.len(), 5);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn drop_colonne_opzionali_mantiene_colonna_con_dati() {
+        let mut row = vec![EMPTY.to_string(); 8];
+        row[5] = "aa:bb:cc:dd:ee:ff".to_string();
+        let (headers, rows) = drop_empty_optional_columns(headers_owned(), vec![row]);
+        assert_eq!(headers.len(), 6);
+        assert_eq!(headers[5], "MAC");
+        assert_eq!(rows[0][5], "aa:bb:cc:dd:ee:ff");
     }
 
     #[test]
@@ -260,11 +455,11 @@ mod tests {
         save_results(&results, ExportFormat::Csv, &path).expect("scrittura riuscita");
         let content = std::fs::read_to_string(&path).expect("file leggibile");
         assert!(
-            content.starts_with("ip,alive,rtt_ms,hostname,open_ports\n"),
+            content.starts_with("ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"),
             "intestazione: {content}"
         );
         assert!(
-            content.contains("10.0.0.1,true,5,,22;80"),
+            content.contains("10.0.0.1,true,5,,22;80,,,"),
             "riga: {content}"
         );
     }

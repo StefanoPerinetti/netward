@@ -57,7 +57,7 @@ fn export_csv_contiene_intestazione_e_riga_di_localhost() {
         .success();
     let content = std::fs::read_to_string(&out).expect("file csv creato");
     assert!(
-        content.starts_with("ip,alive,rtt_ms,hostname,open_ports\n"),
+        content.starts_with("ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"),
         "intestazione CSV: {content}"
     );
     assert!(
