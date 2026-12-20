@@ -314,32 +314,54 @@ mod tests {
     }
 
     /// Test manuale (fuori dalla CI): richiede una LAN reale.
-    /// Eseguire con `cargo test -p rustscan-core -- --ignored --nocapture`.
+    /// Eseguire con:
+    ///   RUSTSCAN_TEST_IP=<ip della tua LAN> cargo test -p rustscan-core -- --ignored --nocapture
+    /// L'IP e letto dalla variabile d'ambiente RUSTSCAN_TEST_IP: se assente
+    /// (o non e un IP valido) il test stampa un messaggio e termina senza
+    /// fallire, cosi resta utilizzabile su qualsiasi rete.
     #[tokio::test]
     #[ignore]
     async fn fetch_ip_reale_della_lan() {
-        // IP del router (esempio reale della LAN dell'utente): deve
-        // restituire un MAC nel formato aa:bb:cc:dd:ee:ff.
-        let ctx = context(2000);
-        let router = ipv4([192, 168, 1, 1]);
+        // IP letto dall'ambiente: il test non dipende da una rete specifica.
+        let Some(raw_ip) = std::env::var("RUSTSCAN_TEST_IP").ok() else {
+            println!("RUSTSCAN_TEST_IP non impostata: test manuale saltato (impostalo su un IP della tua LAN)");
+            return;
+        };
+        let Ok(ip) = raw_ip.trim().parse::<IpAddr>() else {
+            println!("RUSTSCAN_TEST_IP non e un IP valido ({raw_ip:?}): test manuale saltato");
+            return;
+        };
+
         // Warm-up: la voce ARP puo essere scaduta (macOS la rimuove e
         // `arp -n <ip>` non la rigenera), quindi un ping la ripopola.
-        let _ = tokio::time::timeout(
-            Duration::from_secs(3),
-            tokio::process::Command::new("/sbin/ping")
-                .arg("-c")
-                .arg("1")
-                .arg("-t")
-                .arg("2")
-                .arg(router.to_string())
-                .kill_on_drop(true)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status(),
-        )
-        .await;
-        let value = MacFetcher.fetch(router, &ctx).await;
-        println!("MacFetcher su {router}: {value:?}");
+        // Il ping e fatto solo qui nel test; se fallisce ne stampiamo
+        // l'esito (codice e stderr) prima di arrivare alle asserzioni.
+        let ping = tokio::process::Command::new("/sbin/ping")
+            .arg("-c")
+            .arg("1")
+            .arg("-t")
+            .arg("2")
+            .arg(ip.to_string())
+            .kill_on_drop(true)
+            .output()
+            .await;
+        match ping {
+            Ok(out) => {
+                if out.status.code() != Some(0) {
+                    println!(
+                        "ping di warm-up fallito (exit {:?}, stderr: {})",
+                        out.status.code(),
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
+                }
+            }
+            Err(err) => println!("ping di warm-up non eseguibile: {err}"),
+        }
+
+        // Il fetch deve restituire un MAC nel formato aa:bb:cc:dd:ee:ff.
+        let ctx = context(2000);
+        let value = MacFetcher.fetch(ip, &ctx).await;
+        println!("MacFetcher su {ip}: {value:?}");
         match value {
             FetchValue::Text(mac) => {
                 assert_eq!(mac.len(), 17, "formato atteso aa:bb:cc:dd:ee:ff");
@@ -350,9 +372,28 @@ mod tests {
                     assert!(octet.chars().all(|c| c.is_ascii_hexdigit()));
                 }
             }
-            other => panic!("atteso un MAC per il router, ottenuto {other:?}"),
+            FetchValue::NotAvailable => {
+                // Nessun MAC: includiamo l'output grezzo di `arp -n <ip>`
+                // per capire la causa (voce assente, incomplete, ecc.).
+                let arp = tokio::process::Command::new("/usr/sbin/arp")
+                    .arg("-n")
+                    .arg(ip.to_string())
+                    .kill_on_drop(true)
+                    .output()
+                    .await;
+                let arp_out = match arp {
+                    Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+                    Err(err) => format!("<arp non eseguibile: {err}>"),
+                };
+                panic!(
+                    "atteso un MAC per {ip}, ottenuto NotAvailable; output grezzo di arp -n:\n{arp_out}"
+                );
+            }
+            other => panic!("valore inatteso per {ip}: {other:?}"),
         }
-        // IP fuori sottorete: nessuna voce ARP, NotAvailable.
+
+        // IP fuori sottorete (8.8.8.8 non e mai in una LAN privata): nessuna
+        // voce ARP, quindi NotAvailable. Questo controllo vale su qualsiasi rete.
         let remote = ipv4([8, 8, 8, 8]);
         let value = MacFetcher.fetch(remote, &ctx).await;
         println!("MacFetcher su {remote}: {value:?}");
