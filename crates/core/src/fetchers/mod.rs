@@ -1,3 +1,4 @@
+pub mod banner;
 pub mod hostname;
 pub mod mac;
 pub mod ping;
@@ -5,6 +6,7 @@ pub mod ports;
 pub mod vendor;
 
 use crate::fetcher::Fetcher;
+use banner::BannerFetcher;
 use hostname::HostnameFetcher;
 use mac::MacFetcher;
 use ping::PingFetcher;
@@ -13,7 +15,8 @@ use std::sync::Arc;
 use vendor::VendorFetcher;
 
 /// Restituisce la lista predefinita di fetcher nell'ordine di esecuzione:
-/// ping, hostname, ports, mac, vendor. Il ping deve essere sempre il primo (vedi SPEC).
+/// ping, hostname, ports, mac, vendor, banner. Il ping deve essere sempre il
+/// primo (vedi SPEC).
 pub fn default_fetchers() -> Vec<Arc<dyn Fetcher>> {
     vec![
         Arc::new(PingFetcher),
@@ -21,6 +24,7 @@ pub fn default_fetchers() -> Vec<Arc<dyn Fetcher>> {
         Arc::new(PortsFetcher),
         Arc::new(MacFetcher),
         Arc::new(VendorFetcher),
+        Arc::new(BannerFetcher),
     ]
 }
 

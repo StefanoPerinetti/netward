@@ -1,0 +1,571 @@
+//! Banner dei servizi e dei web server (solo HTTP, niente TLS).
+//!
+//! Per ogni porta configurata (esclusa la 443) il fetcher si connette via
+//! TCP: sulle porte HTTP note invia una richiesta `HEAD / HTTP/1.0` e
+//! interpreta la risposta; sulle altre attende fino al timeout che il
+//! servizio parli per primo (SSH, FTP, SMTP). I dati grezzi dalla rete sono
+//! non fidati: lunghezza limitata, prima riga, senza caratteri di controllo.
+//! Il fetcher non va mai in panic: senza banner ritorna `NotAvailable`.
+
+use crate::{
+    fetcher::{Fetcher, ScanContext},
+    result::FetchValue,
+};
+use async_trait::async_trait;
+use std::{net::IpAddr, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    sync::Semaphore,
+};
+use tokio_util::sync::CancellationToken;
+use tracing::debug;
+
+/// Porta HTTPS: saltata sempre (niente TLS in questo fetcher).
+const HTTPS_PORT: u16 = 443;
+/// Porte trattate come HTTP (richiesta HEAD).
+const HTTP_PORTS: [u16; 5] = [80, 8000, 8008, 8080, 8888];
+/// Connessioni TCP simultanee per singolo host.
+const MAX_PARALLEL: usize = 8;
+/// Lettura massima della risposta HTTP, in byte.
+const HTTP_READ_LIMIT: usize = 2048;
+/// Lettura massima del banner passivo, in byte.
+const BANNER_READ_LIMIT: usize = 512;
+/// Lunghezza massima del banner passivo, in caratteri.
+const BANNER_MAX_CHARS: usize = 80;
+/// Lunghezza massima del valore dell'header Server, in caratteri.
+const SERVER_MAX_CHARS: usize = 60;
+
+/// Pulisce un banner grezzo ricevuto dalla rete: UTF-8 lossy, solo la prima
+/// riga, senza caratteri di controllo, trim, troncato a `max_chars`
+/// caratteri (con "..." aggiunto quando il testo e piu lungo).
+pub fn sanitize_banner(raw: &[u8], max_chars: usize) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let first_line = text.split('\n').next().unwrap_or("");
+    let cleaned: String = first_line.chars().filter(|c| !c.is_control()).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.chars().count() > max_chars {
+        let truncated: String = cleaned.chars().take(max_chars).collect();
+        format!("{truncated}...")
+    } else {
+        cleaned.to_string()
+    }
+}
+
+/// Informazione utile estratta da una risposta HTTP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpInfo {
+    /// Codice di stato (es. 200, 404).
+    pub status: u16,
+    /// Valore dell'header `Server`, se presente (gia sanitizzato, max 60
+    /// caratteri).
+    pub server: Option<String>,
+}
+
+/// Interpreta una risposta HTTP grezza: legge la riga di stato
+/// "HTTP/1.x <codice> ..." e l'header `Server` (nome senza distinguere
+/// maiuscole/minuscole). `None` se la risposta non e HTTP o il codice non e
+/// valido. Il valore di `Server` passa da `sanitize_banner` (max 60).
+pub fn parse_http_response(raw: &[u8]) -> Option<HttpInfo> {
+    let text = String::from_utf8_lossy(raw);
+    let mut lines = text.split('\n');
+    let status_line = lines.next()?.trim_end_matches('\r');
+    let status = parse_status_line(status_line)?;
+    let mut server = None;
+    for line in lines {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            break; // riga vuota: fine degli header
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("server") {
+            let value = sanitize_banner(value.as_bytes(), SERVER_MAX_CHARS);
+            if !value.is_empty() {
+                server = Some(value);
+            }
+            break; // primo header Server vince
+        }
+    }
+    Some(HttpInfo { status, server })
+}
+
+/// Estrae il codice di stato dalla riga "HTTP/1.x <codice> ...": il codice
+/// deve essere di 3 cifre. `None` se la riga non e una riga di stato HTTP.
+fn parse_status_line(line: &str) -> Option<u16> {
+    let mut parts = line.split_whitespace();
+    let version = parts.next()?;
+    if !version.starts_with("HTTP/") {
+        return None;
+    }
+    let code = parts.next()?;
+    if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    code.parse().ok()
+}
+
+/// Compone il testo finale del fetcher: "22: SSH-2.0-OpenSSH_9.6 |
+/// 80: nginx/1.24 (HTTP 200)". Lista vuota -> stringa vuota.
+pub fn format_banners(items: &[(u16, String)]) -> String {
+    items
+        .iter()
+        .map(|(port, text)| format!("{port}: {text}"))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// Porte su cui cercare banner: escluse la 443 (niente TLS), ordinate e
+/// senza duplicati.
+fn banner_ports(ports: &[u16]) -> Vec<u16> {
+    let mut filtered: Vec<u16> = ports.iter().copied().filter(|p| *p != HTTPS_PORT).collect();
+    filtered.sort_unstable();
+    filtered.dedup();
+    filtered
+}
+
+/// Richiesta HTTP inviata sulle porte note: HEAD con terminatori CRLF e
+/// riga vuota finale. L'IP in header Host e tra parentesi per IPv6.
+fn http_request(ip: IpAddr) -> String {
+    let host = if ip.is_ipv6() {
+        format!("[{ip}]")
+    } else {
+        ip.to_string()
+    };
+    format!(
+        "HEAD / HTTP/1.0\r\nHost: {host}\r\nUser-Agent: rustscan-ip\r\nConnection: close\r\n\r\n"
+    )
+}
+
+/// Legge fino a `limit` byte dal stream, fino a EOF, errore o timeout.
+/// Alla scadenza del timeout restituisce i byte gia ricevuti (i servizi che
+/// inviano il banner e poi tengono la connessione aperta, come SMTP, non
+/// devono perdere il dato attendendo la chiusura). `None` se non e arrivato
+/// nulla o se il token e cancellato.
+async fn read_limited(
+    stream: &mut TcpStream,
+    limit: usize,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Option<Vec<u8>> {
+    let mut buffer = vec![0u8; limit];
+    let mut total = 0usize;
+    let read_all = async {
+        while total < limit {
+            match stream.read(&mut buffer[total..]).await {
+                Ok(0) => break, // EOF
+                Ok(n) => total += n,
+                Err(_) => break,
+            }
+        }
+    };
+    let _ = tokio::select! {
+        result = tokio::time::timeout(timeout, read_all) => result,
+        _ = cancel.cancelled() => return None,
+    };
+    buffer.truncate(total);
+    if buffer.is_empty() {
+        None
+    } else {
+        Some(buffer)
+    }
+}
+
+/// Percorso HTTP: invia la richiesta HEAD, legge la risposta (max 2 KB) e la
+/// interpreta. Testo "<server> (HTTP <codice>)" oppure "HTTP <codice>" se
+/// manca l'header Server. `None` se la scrittura, la lettura o il parsing
+/// falliscono.
+async fn http_banner(
+    ip: IpAddr,
+    port: u16,
+    mut stream: TcpStream,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Option<(u16, String)> {
+    let request = http_request(ip);
+    let write = tokio::select! {
+        result = stream.write_all(request.as_bytes()) => result,
+        _ = cancel.cancelled() => return None,
+    };
+    if write.is_err() {
+        return None;
+    }
+    let raw = read_limited(&mut stream, HTTP_READ_LIMIT, timeout, cancel).await?;
+    let info = parse_http_response(&raw)?;
+    let text = match &info.server {
+        Some(server) => format!("{server} (HTTP {})", info.status),
+        None => format!("HTTP {}", info.status),
+    };
+    Some((port, text))
+}
+
+/// Percorso passivo (SSH, FTP, SMTP e simili): non invia nulla, attende fino
+/// al timeout che il servizio parli per primo e pulisce il banner (max 80
+/// caratteri). `None` se non arriva nessun dato utile.
+async fn passive_banner(
+    mut stream: TcpStream,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Option<String> {
+    let raw = read_limited(&mut stream, BANNER_READ_LIMIT, timeout, cancel).await?;
+    let text = sanitize_banner(&raw, BANNER_MAX_CHARS);
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Una singola porta: connect con timeout, poi percorso HTTP o passivo in
+/// base alla porta. `None` se la connect fallisce o non c'e un banner.
+async fn grab_banner(
+    ip: IpAddr,
+    port: u16,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Option<(u16, String)> {
+    let stream = tokio::select! {
+        result = tokio::time::timeout(timeout, TcpStream::connect((ip, port))) => {
+            match result {
+                Ok(Ok(stream)) => stream,
+                _ => return None,
+            }
+        }
+        _ = cancel.cancelled() => return None,
+    };
+    if HTTP_PORTS.contains(&port) {
+        http_banner(ip, port, stream, timeout, cancel).await
+    } else {
+        passive_banner(stream, timeout, cancel)
+            .await
+            .map(|text| (port, text))
+    }
+}
+
+/// Come `grab_banner` ma con al massimo MAX_PARALLEL connessioni in volo
+/// (semaphore) e interruzione immediata alla cancellazione.
+async fn probe_banner(
+    semaphore: Arc<Semaphore>,
+    ip: IpAddr,
+    port: u16,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Option<(u16, String)> {
+    let Ok(permit) = semaphore.acquire_owned().await else {
+        return None; // semaphore chiuso: non accade in questo modulo
+    };
+    let _permit = permit;
+    tokio::select! {
+        result = grab_banner(ip, port, timeout, cancel) => result,
+        _ = cancel.cancelled() => None,
+    }
+}
+
+/// Banner dei servizi e dei web server (solo HTTP, niente TLS).
+pub struct BannerFetcher;
+
+#[async_trait]
+impl Fetcher for BannerFetcher {
+    fn name(&self) -> &'static str {
+        "banner"
+    }
+
+    /// Per ogni porta di `ctx.config.ports` (esclusa la 443, al massimo
+    /// MAX_PARALLEL alla volta) raccoglie il banner del servizio. Rispetta
+    /// `timeout_ms` e il CancellationToken. Nessun banner raccolto ->
+    /// `NotAvailable`; altrimenti `Text` con `format_banners`. Non va mai in
+    /// panic.
+    async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
+        let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
+        let ports = banner_ports(&ctx.config.ports);
+        let semaphore = Arc::new(Semaphore::new(MAX_PARALLEL));
+        let mut tasks = Vec::with_capacity(ports.len());
+        for port in ports {
+            if ctx.cancel.is_cancelled() {
+                break; // Cancellata: non lanciamo altre prove.
+            }
+            let semaphore = Arc::clone(&semaphore);
+            let cancel = ctx.cancel.clone();
+            tasks.push(tokio::spawn(async move {
+                probe_banner(semaphore, ip, port, timeout, &cancel).await
+            }));
+        }
+        let mut banners = Vec::new();
+        for task in tasks {
+            if let Ok(Some(item)) = task.await {
+                banners.push(item);
+            }
+        }
+        banners.sort_unstable_by_key(|(port, _)| *port);
+        debug!(%ip, banners = banners.len(), "banner raccolti");
+        if banners.is_empty() {
+            FetchValue::NotAvailable
+        } else {
+            FetchValue::Text(format_banners(&banners))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ScanConfig;
+    use crate::result::FetchValue;
+    use std::net::IpAddr;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_util::sync::CancellationToken;
+
+    fn context(timeout_ms: u64, ports: Vec<u16>) -> ScanContext {
+        ScanContext {
+            config: ScanConfig {
+                timeout_ms,
+                ports,
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    fn ipv4(octets: [u8; 4]) -> IpAddr {
+        IpAddr::from(octets)
+    }
+
+    /// Listener su 127.0.0.1 con porta effimera.
+    async fn open_listener() -> (TcpListener, u16) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind di test");
+        let port = listener.local_addr().expect("local_addr").port();
+        (listener, port)
+    }
+
+    /// Finto server SSH: all'accept invia il banner e chiude la connessione.
+    async fn fake_ssh_server(listener: TcpListener, banner: &'static str) {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.write_all(banner.as_bytes()).await;
+            drop(stream); // chiusura: il lettore vede EOF
+        }
+    }
+
+    /// Finto server HTTP: legge la richiesta, risponde con `Server: testd`
+    /// e chiude.
+    async fn fake_http_server(listener: TcpListener) {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = [0u8; 1024];
+            let _ = stream.read(&mut buffer).await;
+            let response = "HTTP/1.1 200 OK\r\nServer: testd\r\nContent-Length: 0\r\n\r\n";
+            let _ = stream.write_all(response.as_bytes()).await;
+            drop(stream);
+        }
+    }
+
+    // ---- sanitize_banner ----
+
+    #[test]
+    fn sanitize_rimuove_caratteri_di_controllo() {
+        // NUL, BEL e CR sono caratteri di controllo: devono sparire.
+        assert_eq!(sanitize_banner(b"abc\x00def\x07ghi\r", 80), "abcdefghi");
+        assert_eq!(sanitize_banner(b"\x1b[0mtest", 80), "[0mtest");
+    }
+
+    #[test]
+    fn sanitize_tiene_solo_la_prima_riga() {
+        assert_eq!(sanitize_banner(b"prima\r\nseconda", 80), "prima");
+        assert_eq!(sanitize_banner(b"una\nriga\nancora", 80), "una");
+    }
+
+    #[test]
+    fn sanitize_tronca_aggiungendo_i_punti_di_punti() {
+        let out = sanitize_banner("a".repeat(100).as_bytes(), 10);
+        assert_eq!(out, format!("{}...", "a".repeat(10)));
+        // Esattamente max_chars: nessun troncamento.
+        assert_eq!(sanitize_banner(b"esatto", 6), "esatto");
+        // Un carattere in piu: troncamento con "...".
+        assert_eq!(sanitize_banner(b"abcdefg", 6), "abcdef...");
+    }
+
+    #[test]
+    fn sanitize_utf8_non_valido_diventa_lossy() {
+        // Byte non UTF-8: sostituzione lossy, nessun panic.
+        let raw = [b'c', b'a', b'f', 0xc3, 0xff, 0xfe];
+        let out = sanitize_banner(&raw, 80);
+        assert!(
+            out.starts_with("caf"),
+            "atteso prefisso 'caf', ottenuto {out}"
+        );
+        assert!(out.chars().count() >= 3);
+    }
+
+    #[test]
+    fn sanitize_taglia_spazi_in_coda_e_in_testa() {
+        assert_eq!(sanitize_banner(b"  hello  ", 80), "hello");
+        // Il trim precede il troncamento: gli spazi non consumano budget.
+        assert_eq!(sanitize_banner(b"  abc", 3), "abc");
+    }
+
+    // ---- parse_http_response ----
+
+    #[test]
+    fn parse_http_200_con_server() {
+        let raw = b"HTTP/1.1 200 OK\r\nServer: nginx/1.24\r\nContent-Length: 0\r\n\r\n";
+        let info = parse_http_response(raw).expect("risposta HTTP valida");
+        assert_eq!(info.status, 200);
+        assert_eq!(info.server.as_deref(), Some("nginx/1.24"));
+    }
+
+    #[test]
+    fn parse_http_404_senza_server() {
+        let raw = b"HTTP/1.0 404 Not Found\r\nConnection: close\r\n\r\n";
+        let info = parse_http_response(raw).expect("risposta HTTP valida");
+        assert_eq!(info.status, 404);
+        assert_eq!(info.server, None);
+    }
+
+    #[test]
+    fn parse_http_risposta_non_http_none() {
+        assert_eq!(parse_http_response(b"SSH-2.0-OpenSSH_9.6\r\n"), None);
+        assert_eq!(parse_http_response(b""), None);
+        assert_eq!(parse_http_response(b"garbage"), None);
+        // Codice non di 3 cifre: non e una riga di stato valida.
+        assert_eq!(parse_http_response(b"HTTP/1.1 20 OK\r\n\r\n"), None);
+    }
+
+    #[test]
+    fn parse_http_header_server_minuscolo() {
+        let raw = b"HTTP/1.1 200 OK\r\nserver: apache\r\n\r\n";
+        let info = parse_http_response(raw).expect("risposta HTTP valida");
+        assert_eq!(info.status, 200);
+        assert_eq!(info.server.as_deref(), Some("apache"));
+    }
+
+    #[test]
+    fn parse_http_valore_server_sanitize_e_troncato_a_60() {
+        let lungo = "s".repeat(100);
+        let raw = format!("HTTP/1.1 200 OK\r\nServer: {lungo}\r\n\r\n");
+        let info = parse_http_response(raw.as_bytes()).expect("risposta HTTP valida");
+        assert_eq!(
+            info.server.as_deref(),
+            Some(format!("{}...", "s".repeat(60)).as_str())
+        );
+    }
+
+    // ---- format_banners ----
+
+    #[test]
+    fn format_banners_esempio_della_spec() {
+        let items = vec![
+            (22u16, "SSH-2.0-OpenSSH_9.6".to_string()),
+            (80u16, "nginx/1.24 (HTTP 200)".to_string()),
+        ];
+        assert_eq!(
+            format_banners(&items),
+            "22: SSH-2.0-OpenSSH_9.6 | 80: nginx/1.24 (HTTP 200)"
+        );
+    }
+
+    #[test]
+    fn format_banners_lista_vuota_stringa_vuota() {
+        assert_eq!(format_banners(&[]), "");
+    }
+
+    // ---- banner_ports (filtro porte) ----
+
+    #[test]
+    fn banner_ports_esclude_443_ordina_e_deduplica() {
+        assert_eq!(banner_ports(&[443, 22, 80, 443, 22]), vec![22, 80]);
+        assert_eq!(banner_ports(&[443]), Vec::<u16>::new());
+    }
+
+    // ---- http_request ----
+
+    #[test]
+    fn http_request_head_con_terminatori_crlf() {
+        let request = http_request(ipv4([127, 0, 0, 1]));
+        assert!(request.starts_with("HEAD / HTTP/1.0\r\n"));
+        assert!(request.contains("Host: 127.0.0.1\r\n"));
+        assert!(request.contains("User-Agent: rustscan-ip\r\n"));
+        assert!(request.contains("Connection: close\r\n"));
+        assert!(request.ends_with("\r\n\r\n"));
+    }
+
+    // ---- BannerFetcher (integrazione con TcpListener effimeri) ----
+
+    #[tokio::test]
+    async fn fetch_rileva_banner_di_server_ssh_finto() {
+        let (listener, port) = open_listener().await;
+        let server = tokio::spawn(fake_ssh_server(listener, "SSH-2.0-Test\r\n"));
+        let ctx = context(2000, vec![port]);
+        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Text(format!("{port}: SSH-2.0-Test")));
+        server.await.expect("task del server finto");
+    }
+
+    #[tokio::test]
+    async fn http_banner_invia_head_e_interpreta_la_risposta() {
+        // La porta 80 non e legabile senza privilegi: si prova il percorso
+        // HTTP chiamando http_banner direttamente su una porta effimera
+        // (stesso codice usato dal fetcher per le porte HTTP note).
+        let (listener, port) = open_listener().await;
+        let server = tokio::spawn(fake_http_server(listener));
+        let stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect al server finto");
+        let cancel = CancellationToken::new();
+        let result = http_banner(
+            ipv4([127, 0, 0, 1]),
+            port,
+            stream,
+            Duration::from_millis(2000),
+            &cancel,
+        )
+        .await;
+        let (p, text) = result.expect("banner HTTP atteso");
+        assert_eq!(p, port);
+        assert_eq!(text, "testd (HTTP 200)");
+        server.await.expect("task del server finto");
+    }
+
+    #[tokio::test]
+    async fn fetch_porta_chiusa_nessun_banner() {
+        // Porta effimera subito liberata: sulla loopback la connect viene
+        // rifiutata all'istante (porta chiusa).
+        let (_, port) = open_listener().await;
+        let ctx = context(1000, vec![port]);
+        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+    }
+
+    #[tokio::test]
+    async fn fetch_ordina_i_banner_per_porta() {
+        let (l1, p1) = open_listener().await;
+        let (l2, p2) = open_listener().await;
+        let s1 = tokio::spawn(fake_ssh_server(l1, "A\r\n"));
+        let s2 = tokio::spawn(fake_ssh_server(l2, "B\r\n"));
+        let ctx = context(2000, vec![p2, p1]); // richieste volutamente disordinate
+        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        let mut expected = vec![(p1, "A".to_string()), (p2, "B".to_string())];
+        expected.sort_unstable_by_key(|(porta, _)| *porta);
+        assert_eq!(value, FetchValue::Text(format_banners(&expected)));
+        s1.await.expect("task del server finto");
+        s2.await.expect("task del server finto");
+    }
+
+    #[tokio::test]
+    async fn fetch_cancellato_not_available() {
+        // Token gia cancellato: nessuna prova lanciata, NotAvailable.
+        let (listener, port) = open_listener().await;
+        let ctx = context(5000, vec![port]);
+        ctx.cancel.cancel();
+        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+        drop(listener);
+    }
+
+    #[test]
+    fn name_e_stabile() {
+        assert_eq!(BannerFetcher.name(), "banner");
+    }
+}
