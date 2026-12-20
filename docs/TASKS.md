@@ -88,11 +88,16 @@ Task per il modello:
 - [x] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
       (dipende da T4.2 e da T4.S3)
 - [x] T4.4 `fetchers/banner.rs`: banner dei servizi e web server (solo HTTP)
-- [ ] T4.4b-1 Colonne MAC, Vendor e Banner in export (CSV/TXT) e nella tabella
+- [x] T4.4b-1 Colonne MAC, Vendor e Banner in export (CSV/TXT) e nella tabella
       della CLI (le colonne opzionali vuote non vengono mostrate)
-- [ ] T4.4b-2 Colonne MAC, Vendor e Banner nella GUI (`state.rs`, `settings.rs`,
+- [x] T4.4b-2 Colonne MAC, Vendor e Banner nella GUI (`state.rs`, `settings.rs`,
       `app.rs`); Banner nascosta di default; modifica interfacce congelate con
       approvazione esplicita
+- [x] T4.4b-3 Una sola colonna `remainder` (l'ultima visibile)
+- [x] T4.4b-4 Scorrimento orizzontale della tabella (`ScrollArea::horizontal`)
+- [x] T4.4b-5 Barra orizzontale visibile solo quando serve (`VisibleWhenNeeded`, stile solido)
+- [x] T4.4b-6 Larghezza minima dell'ultima colonna per tipo (Banner 320) e barra
+      orizzontale sul bordo inferiore anche con poche righe (`auto_shrink`)
 
 Verifica finale della fase e tag `fase-4`.
 
@@ -131,6 +136,9 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [ ] T5.6 Documentazione (README, uso, limiti) e licenza
       (da dichiarare: il banner invia una richiesta HEAD alle porte HTTP,
       visibile nei log degli host; uso solo su reti proprie o autorizzate)
+- [ ] T5.6b (facoltativo) Con colonne che sforano la finestra la barra verticale
+      resta fuori vista finche non si scorre a destra: intestazione e barra
+      verticale fisse fuori dall'area scorrevole
 - [ ] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
 - [ ] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
       `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`
