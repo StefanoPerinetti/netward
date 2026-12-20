@@ -87,10 +87,12 @@ Task per il modello:
       socket con `std::io::Read`
 - [x] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
       (dipende da T4.2 e da T4.S3)
-- [ ] T4.4 `fetchers/banner.rs`: banner dei servizi e web server (solo HTTP)
-- [ ] T4.4b Colonne MAC, Vendor e Banner in export, CLI e GUI
-      (dipende da T4.2, T4.3 e T4.4; Banner nascosta di default anche in
-      `settings.rs`; modifica interfacce congelate con approvazione esplicita)
+- [x] T4.4 `fetchers/banner.rs`: banner dei servizi e web server (solo HTTP)
+- [ ] T4.4b-1 Colonne MAC, Vendor e Banner in export (CSV/TXT) e nella tabella
+      della CLI (le colonne opzionali vuote non vengono mostrate)
+- [ ] T4.4b-2 Colonne MAC, Vendor e Banner nella GUI (`state.rs`, `settings.rs`,
+      `app.rs`); Banner nascosta di default; modifica interfacce congelate con
+      approvazione esplicita
 
 Verifica finale della fase e tag `fase-4`.
 
@@ -118,11 +120,17 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       (stato "errore", riepilogo finale)
 - [ ] T5.2 Cache ARP condivisa tra `MacFetcher` e `VendorFetcher`
       (una sola lettura per scansione)
+- [ ] T5.2b Evitare le attese doppie: su una porta filtrata `PortsFetcher` e
+      `BannerFetcher` aspettano ciascuno un timeout (visto: 2,0 s per un solo host
+      con timeout 1000 ms). Valutare di far sondare al banner solo le porte gia
+      risultate aperte, senza cambiare il trait `Fetcher`
 - [ ] T5.3 Spostare in `core` il parsing delle porte, oggi duplicato in `cli` e `gui`
 - [ ] T5.4 Prove di carico su una /16: tempo, memoria, GUI con 65.536 righe;
       correzione dei colli di bottiglia trovati
 - [ ] T5.5 Tolleranza agli errori: messaggi chiari, nessun panic con input anomali
 - [ ] T5.6 Documentazione (README, uso, limiti) e licenza
+      (da dichiarare: il banner invia una richiesta HEAD alle porte HTTP,
+      visibile nei log degli host; uso solo su reti proprie o autorizzate)
 - [ ] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
 - [ ] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
       `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`
