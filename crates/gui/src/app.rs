@@ -28,6 +28,9 @@ fn column_name(col: Column) -> &'static str {
         Column::Rtt => "RTT",
         Column::Hostname => "Hostname",
         Column::Ports => "Porte",
+        Column::Mac => "MAC",
+        Column::Vendor => "Vendor",
+        Column::Banner => "Banner",
     }
 }
 
@@ -52,6 +55,9 @@ fn column_def(col: Column) -> TableColumn {
         Column::Rtt => TableColumn::initial(80.0).at_least(50.0),
         Column::Hostname => TableColumn::initial(220.0).at_least(80.0),
         Column::Ports => TableColumn::remainder().at_least(80.0),
+        Column::Mac => TableColumn::initial(140.0).at_least(80.0),
+        Column::Vendor => TableColumn::initial(180.0).at_least(80.0),
+        Column::Banner => TableColumn::remainder().at_least(80.0),
     }
 }
 
@@ -626,6 +632,9 @@ mod tests {
         assert_eq!(column_name(Column::Rtt), "RTT");
         assert_eq!(column_name(Column::Hostname), "Hostname");
         assert_eq!(column_name(Column::Ports), "Porte");
+        assert_eq!(column_name(Column::Mac), "MAC");
+        assert_eq!(column_name(Column::Vendor), "Vendor");
+        assert_eq!(column_name(Column::Banner), "Banner");
     }
 
     #[test]

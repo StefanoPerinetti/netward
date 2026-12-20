@@ -27,7 +27,8 @@ pub struct Settings {
 impl Default for Settings {
     /// Valori iniziali dell'app: timeout 1000 ms, 200 thread, porte
     /// 22/80/443, range 192.168.1.1-254, solo host vivi e tutte le colonne
-    /// correnti (Banner verra escluso quando sara aggiunto).
+    /// tranne Banner (nascosta di default finche l'utente non la attiva dal
+    /// menu "Colonne").
     fn default() -> Self {
         Self {
             timeout_ms: 1000,
@@ -36,7 +37,11 @@ impl Default for Settings {
             start_ip: "192.168.1.1".to_string(),
             end_ip: "192.168.1.254".to_string(),
             only_alive: true,
-            visible_columns: ALL_COLUMNS.iter().map(|c| c.name().to_string()).collect(),
+            visible_columns: ALL_COLUMNS
+                .iter()
+                .filter(|c| **c != Column::Banner)
+                .map(|c| c.name().to_string())
+                .collect(),
         }
     }
 }
@@ -155,8 +160,11 @@ impl Settings {
         }
     }
 
-    /// Converte i nomi in `Column`, ignorando quelli sconosciuti e riportando
-    /// l'ordine canonico (`ALL_COLUMNS`). Garantisce almeno una colonna.
+    /// Converte i nomi in `Column`, ignorando quelli sconosciuti (ad esempio
+    /// i nomi di una versione precedente dell'app) e riportando l'ordine
+    /// canonico (`ALL_COLUMNS`). Garantisce almeno una colonna: un
+    /// config.toml salvato prima dell'aggiunta di MAC, Vendor e Banner
+    /// continua a funzionare e le nuove colonne restano nascoste.
     pub fn columns(&self) -> Vec<Column> {
         let mut cols: Vec<Column> = self
             .visible_columns
@@ -483,5 +491,91 @@ mod tests {
         );
         // Round-trip colonne: i nomi tornano nelle Column giuste.
         assert_eq!(s.columns(), vec![Column::Ip, Column::Status, Column::Ports]);
+    }
+
+    #[test]
+    fn default_esclude_banner_dalle_colonne_visibili() {
+        let s = Settings::default();
+        assert!(!s.visible_columns.contains(&"Banner".to_string()));
+        assert_eq!(s.visible_columns.len(), 7);
+        for name in ["Ip", "Stato", "RTT", "Hostname", "Porte", "MAC", "Vendor"] {
+            assert!(
+                s.visible_columns.contains(&name.to_string()),
+                "colonna attesa nel default: {name}"
+            );
+        }
+        // columns() riflette la stessa scelta.
+        let cols = s.columns();
+        assert!(!cols.contains(&Column::Banner));
+        assert_eq!(cols.len(), 7);
+    }
+
+    #[test]
+    fn file_con_soli_nomi_vecchi_le_nuove_colonne_restano_nascoste() {
+        // config.toml salvato prima che MAC, Vendor e Banner esistessero.
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_settings_vecchi_{}", std::process::id()));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "visible_columns = [\"Ip\", \"Stato\", \"RTT\", \"Hostname\", \"Porte\"]\n",
+        )
+        .unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        // columns() non fallisce: i nomi vecchi sono validi, le nuove colonne
+        // restano nascoste finche l'utente non le attiva.
+        assert_eq!(
+            s.columns(),
+            vec![
+                Column::Ip,
+                Column::Status,
+                Column::Rtt,
+                Column::Hostname,
+                Column::Ports
+            ]
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn banner_visibile_se_presente_nel_file() {
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_settings_banner_{}", std::process::id()));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "visible_columns = [\"Ip\", \"Banner\"]\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.columns(), vec![Column::Ip, Column::Banner]);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn round_trip_con_le_otto_colonne() {
+        let dir =
+            std::env::temp_dir().join(format!("rustscan_settings_otto_{}", std::process::id()));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        // Salvate in ordine non canonico: columns() deve riportarle nell'ordine
+        // canonico di ALL_COLUMNS.
+        let s = Settings {
+            visible_columns: [
+                "Banner", "Ip", "Vendor", "Stato", "MAC", "RTT", "Porte", "Hostname",
+            ]
+            .iter()
+            .map(|n| n.to_string())
+            .collect(),
+            ..Settings::default()
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert!(msg.is_none());
+        assert_eq!(loaded.columns(), ALL_COLUMNS.to_vec());
+        cleanup(&dir);
     }
 }

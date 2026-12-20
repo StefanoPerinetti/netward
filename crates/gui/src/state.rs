@@ -21,6 +21,9 @@ pub enum Column {
     Rtt,
     Hostname,
     Ports,
+    Mac,
+    Vendor,
+    Banner,
 }
 
 impl Column {
@@ -33,6 +36,9 @@ impl Column {
             Column::Rtt => "RTT",
             Column::Hostname => "Hostname",
             Column::Ports => "Porte",
+            Column::Mac => "MAC",
+            Column::Vendor => "Vendor",
+            Column::Banner => "Banner",
         }
     }
 
@@ -45,20 +51,27 @@ impl Column {
             "RTT" => Some(Column::Rtt),
             "Hostname" => Some(Column::Hostname),
             "Porte" => Some(Column::Ports),
+            "MAC" => Some(Column::Mac),
+            "Vendor" => Some(Column::Vendor),
+            "Banner" => Some(Column::Banner),
             _ => None,
         }
     }
 }
 
-/// Tutte le colonne in ordine canonico (Ip, Stato, RTT, Hostname, Porte).
-/// Usato dal menu "Colonne" della GUI e per reinserire una colonna nella
-/// posizione corretta quando la si mostra di nuovo.
-pub const ALL_COLUMNS: [Column; 5] = [
+/// Tutte le colonne in ordine canonico (Ip, Stato, RTT, Hostname, Porte,
+/// MAC, Vendor, Banner). Usato dal menu "Colonne" della GUI e per
+/// reinserire una colonna nella posizione corretta quando la si mostra di
+/// nuovo.
+pub const ALL_COLUMNS: [Column; 8] = [
     Column::Ip,
     Column::Status,
     Column::Rtt,
     Column::Hostname,
     Column::Ports,
+    Column::Mac,
+    Column::Vendor,
+    Column::Banner,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,13 +198,13 @@ impl AppState {
             sort: None,
             only_alive: false,
             text_filter: String::new(),
-            visible_columns: vec![
-                Column::Ip,
-                Column::Status,
-                Column::Rtt,
-                Column::Hostname,
-                Column::Ports,
-            ],
+            // Tutte le colonne tranne Banner: nascosta di default finche
+            // l'utente non la attiva dal menu "Colonne".
+            visible_columns: ALL_COLUMNS
+                .iter()
+                .copied()
+                .filter(|c| *c != Column::Banner)
+                .collect(),
             status_message: String::new(),
             view: Vec::new(),
             dirty: false,
@@ -266,8 +279,9 @@ impl AppState {
         self.dirty = true;
     }
     /// Mostra o nasconde una colonna in `visible_columns`, mantenendo
-    /// l'ordine canonico (Ip, Stato, RTT, Hostname, Porte). Almeno una
-    /// colonna resta sempre visibile: nascondere l'ultima e un no-op.
+    /// l'ordine canonico (Ip, Stato, RTT, Hostname, Porte, MAC, Vendor,
+    /// Banner). Almeno una colonna resta sempre visibile: nascondere
+    /// l'ultima e un no-op.
     pub fn toggle_column(&mut self, col: Column) {
         if let Some(pos) = self.visible_columns.iter().position(|&c| c == col) {
             if self.visible_columns.len() > 1 {
@@ -309,6 +323,25 @@ fn hostname_of(r: &HostResult) -> &str {
     }
 }
 
+/// Valore di testo riportato dal fetcher con la chiave indicata: `Some`
+/// solo per `FetchValue::Text`; `None` se la chiave manca, il valore e
+/// `NotAvailable` o `Error`.
+fn text_of(r: &HostResult, key: &str) -> Option<String> {
+    match r.values.get(key) {
+        Some(FetchValue::Text(t)) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+/// Testo per una colonna di tipo testuale (mac, vendor, banner): il
+/// contenuto di `FetchValue::Text`, oppure "-" se il dato manca.
+fn text_cell(r: &HostResult, key: &str) -> String {
+    match text_of(r, key) {
+        Some(t) => t,
+        None => "-".to_string(),
+    }
+}
+
 /// Applica la direzione all'ordinamento (Desc inverte il confronto).
 fn apply_dir(ord: Ordering, dir: SortDir) -> Ordering {
     match dir {
@@ -327,9 +360,21 @@ fn cmp_ip(a: &IpAddr, b: &IpAddr) -> Ordering {
     }
 }
 
+/// Confronto alfabetico case-insensitive tra due testi opzionali: i dati
+/// mancanti restano in fondo in entrambe le direzioni (come per Rtt).
+fn cmp_text(a: Option<String>, b: Option<String>, dir: SortDir) -> Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) => apply_dir(x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase()), dir),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
 /// Confronta due righe secondo colonna e direzione.
-/// Nota: per Rtt i morti restano in fondo in entrambe le direzioni;
-/// per Status in Asc i vivi vengono prima.
+/// Nota: per Rtt i morti restano in fondo in entrambe le direzioni; per
+/// Status in Asc i vivi vengono prima; per Mac, Vendor e Banner i dati
+/// mancanti restano in fondo in entrambe le direzioni.
 fn compare_rows(a: &HostResult, b: &HostResult, col: Column, dir: SortDir) -> Ordering {
     match col {
         // Ordine numerico per ottetti: 10.0.0.2 prima di 10.0.0.10.
@@ -348,6 +393,9 @@ fn compare_rows(a: &HostResult, b: &HostResult, col: Column, dir: SortDir) -> Or
             dir,
         ),
         Column::Ports => apply_dir(open_ports_of(a).len().cmp(&open_ports_of(b).len()), dir),
+        Column::Mac => cmp_text(text_of(a, "mac"), text_of(b, "mac"), dir),
+        Column::Vendor => cmp_text(text_of(a, "vendor"), text_of(b, "vendor"), dir),
+        Column::Banner => cmp_text(text_of(a, "banner"), text_of(b, "banner"), dir),
     }
 }
 
@@ -398,6 +446,9 @@ pub fn cell_text(r: &HostResult, col: Column) -> String {
                     .join(",")
             }
         }
+        Column::Mac => text_cell(r, "mac"),
+        Column::Vendor => text_cell(r, "vendor"),
+        Column::Banner => text_cell(r, "banner"),
     }
 }
 
@@ -423,6 +474,30 @@ mod tests {
             );
         }
         values.insert("ports".to_string(), FetchValue::OpenPorts(ports));
+        HostResult {
+            ip: ip.parse::<IpAddr>().unwrap(),
+            values,
+        }
+    }
+
+    /// Host con ping vivo e valori di testo (mac, vendor, banner) opzionali.
+    fn host_con_testi(
+        ip: &str,
+        mac: Option<&str>,
+        vendor: Option<&str>,
+        banner: Option<&str>,
+    ) -> HostResult {
+        let mut values = BTreeMap::new();
+        values.insert("ping".to_string(), FetchValue::Alive { rtt_ms: 1 });
+        if let Some(m) = mac {
+            values.insert("mac".to_string(), FetchValue::Text(m.to_string()));
+        }
+        if let Some(v) = vendor {
+            values.insert("vendor".to_string(), FetchValue::Text(v.to_string()));
+        }
+        if let Some(b) = banner {
+            values.insert("banner".to_string(), FetchValue::Text(b.to_string()));
+        }
         HostResult {
             ip: ip.parse::<IpAddr>().unwrap(),
             values,
@@ -648,7 +723,14 @@ mod tests {
         s.toggle_column(Column::Rtt);
         assert_eq!(
             s.visible_columns,
-            vec![Column::Ip, Column::Status, Column::Hostname, Column::Ports]
+            vec![
+                Column::Ip,
+                Column::Status,
+                Column::Hostname,
+                Column::Ports,
+                Column::Mac,
+                Column::Vendor
+            ]
         );
         // La riattiva: rientra nella posizione canonica, non in coda.
         s.toggle_column(Column::Rtt);
@@ -659,7 +741,9 @@ mod tests {
                 Column::Status,
                 Column::Rtt,
                 Column::Hostname,
-                Column::Ports
+                Column::Ports,
+                Column::Mac,
+                Column::Vendor
             ]
         );
         // Almeno una colonna resta sempre visibile.
@@ -683,19 +767,31 @@ mod tests {
     #[test]
     fn toggle_column_riattiva_in_posizione_canonica_anche_da_unica_colonna() {
         let mut s = AppState::new();
-        // Nasconde Ip, Stato, RTT, Hostname: resta solo Ports.
+        // Nasconde Ip, Stato, RTT, Hostname: restano Ports, Mac, Vendor.
         for col in [Column::Ip, Column::Status, Column::Rtt, Column::Hostname] {
             s.toggle_column(col);
         }
-        assert_eq!(s.visible_columns, vec![Column::Ports]);
+        assert_eq!(
+            s.visible_columns,
+            vec![Column::Ports, Column::Mac, Column::Vendor]
+        );
         // Riattiva Ip: deve essere la prima, non in coda.
         s.toggle_column(Column::Ip);
-        assert_eq!(s.visible_columns, vec![Column::Ip, Column::Ports]);
+        assert_eq!(
+            s.visible_columns,
+            vec![Column::Ip, Column::Ports, Column::Mac, Column::Vendor]
+        );
         // Riattiva Stato: tra Ip e Ports.
         s.toggle_column(Column::Status);
         assert_eq!(
             s.visible_columns,
-            vec![Column::Ip, Column::Status, Column::Ports]
+            vec![
+                Column::Ip,
+                Column::Status,
+                Column::Ports,
+                Column::Mac,
+                Column::Vendor
+            ]
         );
     }
 
@@ -714,11 +810,13 @@ mod tests {
                 Column::Status,
                 Column::Rtt,
                 Column::Hostname,
-                Column::Ports
+                Column::Ports,
+                Column::Mac,
+                Column::Vendor
             ]
         );
         // Ogni colonna compare una sola volta.
-        assert_eq!(s.visible_columns.len(), 5);
+        assert_eq!(s.visible_columns.len(), 7);
     }
 
     #[test]
@@ -728,6 +826,9 @@ mod tests {
         assert_eq!(Column::Rtt.name(), "RTT");
         assert_eq!(Column::Hostname.name(), "Hostname");
         assert_eq!(Column::Ports.name(), "Porte");
+        assert_eq!(Column::Mac.name(), "MAC");
+        assert_eq!(Column::Vendor.name(), "Vendor");
+        assert_eq!(Column::Banner.name(), "Banner");
     }
 
     #[test]
@@ -737,10 +838,15 @@ mod tests {
         assert_eq!(Column::from_name("RTT"), Some(Column::Rtt));
         assert_eq!(Column::from_name("Hostname"), Some(Column::Hostname));
         assert_eq!(Column::from_name("Porte"), Some(Column::Ports));
+        assert_eq!(Column::from_name("MAC"), Some(Column::Mac));
+        assert_eq!(Column::from_name("Vendor"), Some(Column::Vendor));
+        assert_eq!(Column::from_name("Banner"), Some(Column::Banner));
         // Nomi sconosciuti o con casse diverse: nessuno.
-        assert_eq!(Column::from_name("Banner"), None);
+        assert_eq!(Column::from_name("Sconosciuta"), None);
         assert_eq!(Column::from_name(""), None);
         assert_eq!(Column::from_name("ip"), None);
+        assert_eq!(Column::from_name("mac"), None);
+        assert_eq!(Column::from_name("banner"), None);
     }
 
     #[test]
@@ -749,5 +855,100 @@ mod tests {
         assert_eq!(p.timeout_ms, 1000);
         assert_eq!(p.threads, 200);
         assert_eq!(p.ports_text, "22,80,443");
+    }
+
+    #[test]
+    fn all_columns_ha_le_otto_colonne_in_ordine_canonico() {
+        assert_eq!(
+            ALL_COLUMNS,
+            [
+                Column::Ip,
+                Column::Status,
+                Column::Rtt,
+                Column::Hostname,
+                Column::Ports,
+                Column::Mac,
+                Column::Vendor,
+                Column::Banner,
+            ]
+        );
+    }
+
+    #[test]
+    fn app_state_new_mostra_tutte_le_colonne_tranne_banner() {
+        let s = AppState::new();
+        assert_eq!(
+            s.visible_columns,
+            vec![
+                Column::Ip,
+                Column::Status,
+                Column::Rtt,
+                Column::Hostname,
+                Column::Ports,
+                Column::Mac,
+                Column::Vendor,
+            ]
+        );
+        assert!(!s.visible_columns.contains(&Column::Banner));
+    }
+
+    #[test]
+    fn cell_text_colonne_testo_mostra_il_testo_o_un_tratto() {
+        let r = host_con_testi(
+            "10.0.0.1",
+            Some("aa:bb:cc:dd:ee:ff"),
+            Some("Apple"),
+            Some("80: nginx"),
+        );
+        assert_eq!(cell_text(&r, Column::Mac), "aa:bb:cc:dd:ee:ff");
+        assert_eq!(cell_text(&r, Column::Vendor), "Apple");
+        assert_eq!(cell_text(&r, Column::Banner), "80: nginx");
+        // Chiave assente: "-".
+        let vuoto = host_con_testi("10.0.0.2", None, None, None);
+        assert_eq!(cell_text(&vuoto, Column::Mac), "-");
+        assert_eq!(cell_text(&vuoto, Column::Vendor), "-");
+        assert_eq!(cell_text(&vuoto, Column::Banner), "-");
+        // NotAvailable ed Error contano come dato mancante.
+        let mut values = BTreeMap::new();
+        values.insert("ping".to_string(), FetchValue::Alive { rtt_ms: 1 });
+        values.insert("mac".to_string(), FetchValue::NotAvailable);
+        values.insert("vendor".to_string(), FetchValue::Error("boom".to_string()));
+        let r2 = HostResult {
+            ip: "10.0.0.3".parse().unwrap(),
+            values,
+        };
+        assert_eq!(cell_text(&r2, Column::Mac), "-");
+        assert_eq!(cell_text(&r2, Column::Vendor), "-");
+    }
+
+    #[test]
+    fn ordinamento_vendor_case_insensitive_con_mancanti_in_fondo() {
+        let mut s = state_with(vec![
+            host_con_testi("10.0.0.1", None, Some("zeta"), None),
+            host_con_testi("10.0.0.2", None, None, None),
+            host_con_testi("10.0.0.3", None, Some("Alpha"), None),
+            host_con_testi("10.0.0.4", None, Some("beta"), None),
+        ]);
+        s.toggle_sort(Column::Vendor);
+        // Asc: alfabetico ignorando le maiuscole (Alpha, beta, zeta);
+        // il dato mancante resta in fondo.
+        assert_eq!(s.view().to_vec(), vec![2, 3, 0, 1]);
+        s.toggle_sort(Column::Vendor);
+        // Desc: alfabetico inverso; il dato mancante resta comunque in fondo.
+        assert_eq!(s.view().to_vec(), vec![0, 3, 2, 1]);
+    }
+
+    #[test]
+    fn ordinamento_mac_e_banner_ignorano_le_maiuscole() {
+        let mut s = state_with(vec![
+            host_con_testi("10.0.0.1", Some("FF:FF:FF:FF:FF:FF"), None, Some("zzz")),
+            host_con_testi("10.0.0.2", Some("aa:bb:cc:dd:ee:ff"), None, Some("aaa")),
+        ]);
+        s.toggle_sort(Column::Mac);
+        // "aa:..." prima di "FF:..." ignorando le casse.
+        assert_eq!(s.view().to_vec(), vec![1, 0]);
+        s.toggle_sort(Column::Banner);
+        // "aaa" prima di "zzz" ignorando le casse.
+        assert_eq!(s.view().to_vec(), vec![1, 0]);
     }
 }
