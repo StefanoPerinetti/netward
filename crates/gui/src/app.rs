@@ -44,20 +44,29 @@ fn columns_signature(columns: &[Column]) -> String {
         .join(",")
 }
 
-/// Definizione della colonna: larghezza iniziale e minima ragionevole.
-/// Le larghezze restano in memoria per la sessione (il salvataggio su file
-/// e in Fase 4); la persistenza tra le combinazioni di colonne passa
-/// dall'id della tabella.
-fn column_def(col: Column) -> TableColumn {
-    match col {
-        Column::Ip => TableColumn::initial(130.0).at_least(60.0),
-        Column::Status => TableColumn::initial(70.0).at_least(50.0),
-        Column::Rtt => TableColumn::initial(80.0).at_least(50.0),
-        Column::Hostname => TableColumn::initial(220.0).at_least(80.0),
-        Column::Ports => TableColumn::remainder().at_least(80.0),
-        Column::Mac => TableColumn::initial(140.0).at_least(80.0),
-        Column::Vendor => TableColumn::initial(180.0).at_least(80.0),
-        Column::Banner => TableColumn::remainder().at_least(80.0),
+/// Definizione della colonna: l'ultima colonna visibile usa `remainder()`
+/// per assorbire tutto lo spazio residuo; tutte le altre hanno una larghezza
+/// iniziale fissa (in particolare Porte, quando non e l'ultima, 120 con
+/// minimo 60). `is_last` viene calcolato in `show_table` da
+/// `state.visible_columns` (dettaglio di disegno). Le larghezze restano in
+/// memoria per la sessione (il salvataggio su file e in Fase 4); la
+/// persistenza tra le combinazioni di colonne passa dall'id della tabella.
+fn column_def(col: Column, is_last: bool) -> TableColumn {
+    if is_last {
+        TableColumn::remainder().at_least(80.0)
+    } else {
+        match col {
+            Column::Ip => TableColumn::initial(130.0).at_least(60.0),
+            Column::Status => TableColumn::initial(70.0).at_least(50.0),
+            Column::Rtt => TableColumn::initial(80.0).at_least(50.0),
+            Column::Hostname => TableColumn::initial(220.0).at_least(80.0),
+            Column::Ports => TableColumn::initial(120.0).at_least(60.0),
+            Column::Mac => TableColumn::initial(140.0).at_least(80.0),
+            Column::Vendor => TableColumn::initial(180.0).at_least(80.0),
+            // Banner e l'ultima colonna in ordine canonico: quando e visibile
+            // e sempre ultima, quindi questo ramo e solo difensivo.
+            Column::Banner => TableColumn::initial(180.0).at_least(80.0),
+        }
     }
 }
 
@@ -388,8 +397,11 @@ impl App {
             .striped(true)
             .resizable(true)
             .id_salt(format!("results:{}", columns_signature(&columns)));
+        // L'ultima colonna visibile usa remainder: la si individua da
+        // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
+        let last_col = columns.last().copied();
         for &col in &columns {
-            table = table.column(column_def(col));
+            table = table.column(column_def(col, last_col == Some(col)));
         }
         table
             .header(20.0, |mut header| {
@@ -657,6 +669,35 @@ mod tests {
         assert_ne!(
             columns_signature(&[Column::Ip, Column::Ports]),
             columns_signature(&[Column::Ports, Column::Ip])
+        );
+    }
+
+    #[test]
+    fn column_def_ultima_colonna_remainder_altre_larghezze_fisse() {
+        // L'ultima colonna visibile usa sempre remainder (minimo 80).
+        let remainder = TableColumn::remainder().at_least(80.0);
+        assert_eq!(column_def(Column::Vendor, true), remainder);
+        assert_eq!(column_def(Column::Banner, true), remainder);
+        assert_eq!(column_def(Column::Ports, true), remainder);
+        // Porte, quando non e l'ultima, ha larghezza fissa 120 (minimo 60).
+        assert_eq!(
+            column_def(Column::Ports, false),
+            TableColumn::initial(120.0).at_least(60.0)
+        );
+        // Le altre colonne mantengono la larghezza iniziale fissa.
+        assert_eq!(
+            column_def(Column::Ip, false),
+            TableColumn::initial(130.0).at_least(60.0)
+        );
+        assert_eq!(
+            column_def(Column::Hostname, false),
+            TableColumn::initial(220.0).at_least(80.0)
+        );
+        // Banner non ultima e un ramo difensivo (Banner e sempre ultima
+        // quando visibile): resta una larghezza fissa.
+        assert_eq!(
+            column_def(Column::Banner, false),
+            TableColumn::initial(180.0).at_least(80.0)
         );
     }
 
