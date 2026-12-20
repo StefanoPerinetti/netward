@@ -393,8 +393,8 @@ impl App {
         // Clic sull'intestazione raccolto qui e applicato dopo la tabella,
         // per non borroware state mutabilmente dentro la closure.
         let mut sort_click: Option<Column> = None;
-        // Stile di scorrimento "solid" per questa area: la barra orizzontale
-        // e sempre visibile e ben riconoscibile, non una sottile barra
+        // Stile di scorrimento "solid" per questa area: quando la barra e
+        // necessaria e ben visibile e riconoscibile, non una sottile barra
         // fluttuante che si ingrandisce solo al passaggio del mouse.
         ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
         // Area scorrevole orizzontale: quando la somma delle larghezze delle
@@ -404,9 +404,11 @@ impl App {
         // delle righe virtualizzate continua a funzionare: il corpo della
         // tabella ha il suo ScrollArea verticale, vincolato all'altezza
         // disponibile dall'area orizzontale, che quindi non lo fa crescere
-        // oltre la finestra.
+        // oltre la finestra. La barra orizzontale appare solo quando serve
+        // (colonne piu larghe della finestra) e sparisce se tutte le colonne
+        // entrano nella finestra.
         egui::ScrollArea::horizontal()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
                 let mut table = TableBuilder::new(ui)
                     .striped(true)
