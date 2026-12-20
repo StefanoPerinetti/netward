@@ -393,50 +393,66 @@ impl App {
         // Clic sull'intestazione raccolto qui e applicato dopo la tabella,
         // per non borroware state mutabilmente dentro la closure.
         let mut sort_click: Option<Column> = None;
-        let mut table = TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .id_salt(format!("results:{}", columns_signature(&columns)));
-        // L'ultima colonna visibile usa remainder: la si individua da
-        // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
-        let last_col = columns.last().copied();
-        for &col in &columns {
-            table = table.column(column_def(col, last_col == Some(col)));
-        }
-        table
-            .header(20.0, |mut header| {
+        // Stile di scorrimento "solid" per questa area: la barra orizzontale
+        // e sempre visibile e ben riconoscibile, non una sottile barra
+        // fluttuante che si ingrandisce solo al passaggio del mouse.
+        ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+        // Area scorrevole orizzontale: quando la somma delle larghezze delle
+        // colonne supera quella della finestra, la tabella scorre in
+        // orizzontale. Intestazione e corpo sono entrambi dentro l'area,
+        // quindi l'intestazione scorre insieme alle righe. La barra verticale
+        // delle righe virtualizzate continua a funzionare: il corpo della
+        // tabella ha il suo ScrollArea verticale, vincolato all'altezza
+        // disponibile dall'area orizzontale, che quindi non lo fa crescere
+        // oltre la finestra.
+        egui::ScrollArea::horizontal()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+                let mut table = TableBuilder::new(ui)
+                    .striped(true)
+                    .resizable(true)
+                    .id_salt(format!("results:{}", columns_signature(&columns)));
+                // L'ultima colonna visibile usa remainder: la si individua da
+                // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
+                let last_col = columns.last().copied();
                 for &col in &columns {
-                    header.col(|ui| {
-                        // ASCII puro: il font predefinito di egui non contiene
-                        // frecce Unicode (mostrerebbe un quadratino vuoto).
-                        let arrow = match sort {
-                            Some((c, SortDir::Asc)) if c == col => " ^",
-                            Some((c, SortDir::Desc)) if c == col => " v",
-                            _ => "",
-                        };
-                        let title = format!("{}{arrow}", column_name(col));
-                        if ui.add(egui::Button::new(title).frame(false)).clicked() {
-                            sort_click = Some(col);
-                        }
-                    });
+                    table = table.column(column_def(col, last_col == Some(col)));
                 }
-            })
-            .body(|body| {
-                body.rows(18.0, view.len(), |mut row| {
-                    let idx = view[row.index()];
-                    let alive = self.state.rows[idx].is_alive();
-                    let color = if alive {
-                        text_color
-                    } else {
-                        egui::Color32::GRAY
-                    };
-                    for &col in &columns {
-                        let text = cell_text(&self.state.rows[idx], col);
-                        row.col(|ui| {
-                            ui.label(egui::RichText::new(text).color(color));
+                table
+                    .header(20.0, |mut header| {
+                        for &col in &columns {
+                            header.col(|ui| {
+                                // ASCII puro: il font predefinito di egui non contiene
+                                // frecce Unicode (mostrerebbe un quadratino vuoto).
+                                let arrow = match sort {
+                                    Some((c, SortDir::Asc)) if c == col => " ^",
+                                    Some((c, SortDir::Desc)) if c == col => " v",
+                                    _ => "",
+                                };
+                                let title = format!("{}{arrow}", column_name(col));
+                                if ui.add(egui::Button::new(title).frame(false)).clicked() {
+                                    sort_click = Some(col);
+                                }
+                            });
+                        }
+                    })
+                    .body(|body| {
+                        body.rows(18.0, view.len(), |mut row| {
+                            let idx = view[row.index()];
+                            let alive = self.state.rows[idx].is_alive();
+                            let color = if alive {
+                                text_color
+                            } else {
+                                egui::Color32::GRAY
+                            };
+                            for &col in &columns {
+                                let text = cell_text(&self.state.rows[idx], col);
+                                row.col(|ui| {
+                                    ui.label(egui::RichText::new(text).color(color));
+                                });
+                            }
                         });
-                    }
-                });
+                    });
             });
         if let Some(col) = sort_click {
             self.state.toggle_sort(col);
