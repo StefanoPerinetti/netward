@@ -132,6 +132,11 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [ ] T5.3 Spostare in `core` il parsing delle porte, oggi duplicato in `cli` e `gui`
 - [ ] T5.4 Prove di carico su una /16: tempo, memoria, GUI con 65.536 righe;
       correzione dei colli di bottiglia trovati
+- [ ] T5.4b Gli indirizzi di rete e di broadcast (`.0` e `.255` in una /24) non
+      sono host: `parse_targets` li salta per i CIDR piu piccoli di /31 (come
+      `ipnet::hosts()`); test e riga in `SPEC.md`
+- [ ] T5.4c README: il rilevamento si basa sul ping (ICMP o TCP): su Wi-Fi molti
+      telefoni rispondono tardi o per niente; consigliare `-t 2000`
 - [ ] T5.5 Tolleranza agli errori: messaggi chiari, nessun panic con input anomali
 - [ ] T5.6 Documentazione (README, uso, limiti) e licenza
       (da dichiarare: il banner invia una richiesta HEAD alle porte HTTP,
