@@ -44,8 +44,25 @@ fn columns_signature(columns: &[Column]) -> String {
         .join(",")
 }
 
+/// Minimo della larghezza dell'ultima colonna visibile, a seconda della
+/// colonna. Dentro `ScrollArea::horizontal()` la colonna `remainder()`
+/// spesso ottiene solo il suo minimo perche le colonne a larghezza fissa
+/// riempiono gia la finestra: le colonne con testi lunghi (Banner, Vendor,
+/// Hostname, Porte) hanno quindi bisogno di un minimo piu ampio per restare
+/// leggibili dopo lo scorrimento orizzontale.
+fn last_column_min_width(col: Column) -> f32 {
+    match col {
+        Column::Banner => 320.0,
+        Column::Vendor => 160.0,
+        Column::Hostname => 160.0,
+        Column::Ports => 120.0,
+        Column::Ip | Column::Status | Column::Rtt | Column::Mac => 80.0,
+    }
+}
+
 /// Definizione della colonna: l'ultima colonna visibile usa `remainder()`
-/// per assorbire tutto lo spazio residuo; tutte le altre hanno una larghezza
+/// per assorbire tutto lo spazio residuo, con un minimo che dipende dalla
+/// colonna (`last_column_min_width`); tutte le altre hanno una larghezza
 /// iniziale fissa (in particolare Porte, quando non e l'ultima, 120 con
 /// minimo 60). `is_last` viene calcolato in `show_table` da
 /// `state.visible_columns` (dettaglio di disegno). Le larghezze restano in
@@ -53,7 +70,7 @@ fn columns_signature(columns: &[Column]) -> String {
 /// persistenza tra le combinazioni di colonne passa dall'id della tabella.
 fn column_def(col: Column, is_last: bool) -> TableColumn {
     if is_last {
-        TableColumn::remainder().at_least(80.0)
+        TableColumn::remainder().at_least(last_column_min_width(col))
     } else {
         match col {
             Column::Ip => TableColumn::initial(130.0).at_least(60.0),
@@ -409,10 +426,20 @@ impl App {
         // entrano nella finestra.
         egui::ScrollArea::horizontal()
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            // `auto_shrink([false, false])`: l'area non si restringe al
+            // contenuto, cosi la barra orizzontale resta sul bordo inferiore
+            // dell'area tabella (sopra la barra di stato) anche con poche
+            // righe, invece di comparire subito sotto l'ultima riga.
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 let mut table = TableBuilder::new(ui)
                     .striped(true)
                     .resizable(true)
+                    // Il corpo della tabella occupa tutta l'altezza disponibile
+                    // invece di restringersi al numero di righe: egui_extras 0.29
+                    // passa questa opzione alla ScrollArea verticale interna, che
+                    // cosi non si riduce al contenuto (5 righe come 255).
+                    .auto_shrink([false, false])
                     .id_salt(format!("results:{}", columns_signature(&columns)));
                 // L'ultima colonna visibile usa remainder: la si individua da
                 // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
@@ -691,12 +718,41 @@ mod tests {
     }
 
     #[test]
+    fn last_column_min_width_per_ciascuna_colonna() {
+        // Banner, Vendor, Hostname e Porte hanno un minimo piu ampio; le
+        // altre restano a 80.
+        assert_eq!(last_column_min_width(Column::Banner), 320.0);
+        assert_eq!(last_column_min_width(Column::Vendor), 160.0);
+        assert_eq!(last_column_min_width(Column::Hostname), 160.0);
+        assert_eq!(last_column_min_width(Column::Ports), 120.0);
+        assert_eq!(last_column_min_width(Column::Ip), 80.0);
+        assert_eq!(last_column_min_width(Column::Status), 80.0);
+        assert_eq!(last_column_min_width(Column::Rtt), 80.0);
+        assert_eq!(last_column_min_width(Column::Mac), 80.0);
+    }
+
+    #[test]
     fn column_def_ultima_colonna_remainder_altre_larghezze_fisse() {
-        // L'ultima colonna visibile usa sempre remainder (minimo 80).
-        let remainder = TableColumn::remainder().at_least(80.0);
-        assert_eq!(column_def(Column::Vendor, true), remainder);
-        assert_eq!(column_def(Column::Banner, true), remainder);
-        assert_eq!(column_def(Column::Ports, true), remainder);
+        // L'ultima colonna visibile usa remainder con un minimo dipendente
+        // dalla colonna (vedi last_column_min_width).
+        assert_eq!(
+            column_def(Column::Vendor, true),
+            TableColumn::remainder().at_least(160.0)
+        );
+        assert_eq!(
+            column_def(Column::Banner, true),
+            TableColumn::remainder().at_least(320.0)
+        );
+        assert_eq!(
+            column_def(Column::Ports, true),
+            TableColumn::remainder().at_least(120.0)
+        );
+        // Ip, Stato, RTT e MAC come ultima colonna: minimo 80.
+        let remainder_80 = TableColumn::remainder().at_least(80.0);
+        assert_eq!(column_def(Column::Ip, true), remainder_80);
+        assert_eq!(column_def(Column::Status, true), remainder_80);
+        assert_eq!(column_def(Column::Rtt, true), remainder_80);
+        assert_eq!(column_def(Column::Mac, true), remainder_80);
         // Porte, quando non e l'ultima, ha larghezza fissa 120 (minimo 60).
         assert_eq!(
             column_def(Column::Ports, false),
