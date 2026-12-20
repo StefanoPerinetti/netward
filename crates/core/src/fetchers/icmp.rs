@@ -1,12 +1,11 @@
 //! Ping ICMP non privilegiato tramite socket SOCK_DGRAM + IPPROTO_ICMP.
 //!
-//! Questo e l'unico file del crate in cui e concesso `unsafe` (regola 6 di
-//! AGENTS.md): serve esclusivamente per leggere i byte che il kernel scrive
-//! nel buffer `MaybeUninit` dopo una chimata a `recv_from`.
+//! Il file non contiene blocchi non sicuri: la lettura del socket usa
+//! `std::io::Read` (implementato da socket2 per `Socket` e per `&Socket`),
+//! senza buffer `MaybeUninit`.
 
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
-use std::io::{ErrorKind, Result as IoResult};
-use std::mem::MaybeUninit;
+use std::io::{ErrorKind, Read, Result as IoResult};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
@@ -61,7 +60,10 @@ fn wait_echo_reply(
     dest: Ipv4Addr,
 ) -> ProbeOutcome {
     let deadline = start + timeout;
-    let mut buffer = [MaybeUninit::<u8>::uninit(); RECV_BUFFER_SIZE];
+    let mut buffer = [0u8; RECV_BUFFER_SIZE];
+    // `Read` e implementato per `&Socket` (socket2 0.5): `read` usa `recv`
+    // e scrive nel buffer solo i byte effettivamente ricevuti.
+    let mut reader = socket;
     loop {
         let now = Instant::now();
         if now >= deadline {
@@ -70,13 +72,9 @@ fn wait_echo_reply(
         if socket.set_read_timeout(Some(deadline - now)).is_err() {
             return ProbeOutcome::TimedOut;
         }
-        match socket.recv_from(&mut buffer) {
-            Ok((len, _)) if len >= 8 => {
-                // SAFETY: recv_from garantisce che i primi `len` byte del
-                // buffer sono stati inizializzati dal kernel; non si legge
-                // oltre quanto restituito dalla chamada.
-                let packet =
-                    unsafe { std::slice::from_raw_parts(buffer.as_ptr() as *const u8, len) };
+        match reader.read(&mut buffer) {
+            Ok(len) if len >= 8 => {
+                let packet = &buffer[..len];
                 if let Some(rtt_ms) = parse_echo_reply(packet, start, dest) {
                     return ProbeOutcome::Alive(rtt_ms);
                 }
