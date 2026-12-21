@@ -232,14 +232,14 @@ impl AppState {
                 self.total = total;
             }
             // Da Stopping si passa comunque a Finished. All'arrivo di
-            // Finished, se status_message e vuoto, viene impostato il
-            // riepilogo degli host con errori di risorse.
+            // Finished il riepilogo degli host con errori di risorse viene
+            // SEMPRE mostrato quando ci sono errori: se status_message
+            // contiene gia un testo (ad esempio l'avviso di concorrenza
+            // ridotta) i due testi vengono uniti su una sola riga con " | ".
             ScanEvent::Finished => {
                 self.phase = ScanPhase::Finished;
-                if self.status_message.is_empty() {
-                    if let Some(msg) = error_summary_message(&self.rows) {
-                        self.status_message = msg;
-                    }
+                if let Some(summary) = error_summary_message(&self.rows) {
+                    self.status_message = merge_status(&self.status_message, &summary);
                 }
             }
             ScanEvent::HostStarted(_) => {}
@@ -352,6 +352,20 @@ pub fn concurrency_warning(threads: usize, effective: usize) -> Option<String> {
         ))
     } else {
         None
+    }
+}
+
+/// Unisce il testo gia presente nella barra di stato con il riepilogo degli
+/// host non verificati: se `existing` e vuoto restituisce solo `summary`, se
+/// `summary` e vuoto restituisce `existing`, altrimenti i due testi su una
+/// sola riga separati da " | ". Funzione pura, senza effetti collaterali.
+fn merge_status(existing: &str, summary: &str) -> String {
+    if existing.is_empty() {
+        summary.to_string()
+    } else if summary.is_empty() {
+        existing.to_string()
+    } else {
+        format!("{existing} | {summary}")
     }
 }
 
@@ -1080,12 +1094,18 @@ mod tests {
     }
 
     #[test]
-    fn finished_non_sovrascrive_status_message_esistente() {
+    fn finished_unisce_riepilogo_con_avviso_esistente() {
+        // Con l'avviso di concorrenza ridotta gia presente e errori > 0,
+        // entrambi i testi devono comparire su una sola riga.
         let mut s = AppState::new();
-        s.status_message = "altro messaggio".to_string();
+        s.status_message =
+            "Concorrenza ridotta da 200 a 27 per il limite di file aperti.".to_string();
         s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
         s.apply_event(ScanEvent::Finished);
-        assert_eq!(s.status_message, "altro messaggio");
+        assert_eq!(
+            s.status_message,
+            "Concorrenza ridotta da 200 a 27 per il limite di file aperti. | 1 host non verificati per errori di risorse (troppi file aperti?): abbassa i thread nelle Preferenze."
+        );
     }
 
     #[test]
@@ -1094,6 +1114,32 @@ mod tests {
         s.apply_event(ScanEvent::HostDone(host("10.0.0.1", Some(1), None, vec![])));
         s.apply_event(ScanEvent::Finished);
         assert!(s.status_message.is_empty());
+    }
+
+    #[test]
+    fn finished_senza_errori_lascia_invariato_avviso_esistente() {
+        // error_count == 0: lo status_message esistente non viene toccato.
+        let mut s = AppState::new();
+        s.status_message =
+            "Concorrenza ridotta da 200 a 27 per il limite di file aperti.".to_string();
+        s.apply_event(ScanEvent::HostDone(host("10.0.0.1", Some(1), None, vec![])));
+        s.apply_event(ScanEvent::Finished);
+        assert_eq!(
+            s.status_message,
+            "Concorrenza ridotta da 200 a 27 per il limite di file aperti."
+        );
+    }
+
+    #[test]
+    fn merge_status_copre_tutti_i_casi() {
+        // existing vuoto -> solo summary.
+        assert_eq!(merge_status("", "riepilogo"), "riepilogo");
+        // summary vuoto -> solo existing.
+        assert_eq!(merge_status("avviso", ""), "avviso");
+        // entrambi vuoti -> stringa vuota.
+        assert_eq!(merge_status("", ""), "");
+        // entrambi presenti -> una sola riga separata da " | ".
+        assert_eq!(merge_status("avviso", "riepilogo"), "avviso | riepilogo");
     }
 
     #[test]
