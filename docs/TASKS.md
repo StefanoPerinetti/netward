@@ -69,7 +69,7 @@ Task per il modello:
       reali; verifica su LAN PENDENTE (vedi T4.2-bis)
 - [x] T4.2-fix Test `#[ignore]` indipendente dalla rete: IP da `RUSTSCAN_TEST_IP`,
       output grezzo di `arp` nel messaggio di errore, warm-up solo nel test
-- [ ] T4.2-bis (decisione, dopo la Fase 4) Causa individuata: macOS 27 limita per
+- [ ] T4.2-bis (decisione, Fase 6) Causa individuata: macOS 27 limita per
       scelta di privacy la lettura dei MAC degli altri host (tabella ARP) ai
       processi senza l'entitlement com.apple.developer.networking.topology-observation
       (restricted: serve un bundle .app firmato con un profilo di provisioning).
@@ -82,7 +82,7 @@ Task per il modello:
       C) importare l'output di `arp -an` lanciato dall'utente in Terminale
          (`arp -an | rustscan-ip --arp-stdin ...`): i processi Apple lanciati da
          Terminale vedono la tabella, il nostro programma la riceve da stdin;
-      D) MAC da NetBIOS node status (vedi T4.5) per gli host che rispondono.
+      D) MAC da NetBIOS node status (vedi T6.1) per gli host che rispondono.
 - [x] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il
       socket con `std::io::Read`
 - [x] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
@@ -100,14 +100,6 @@ Task per il modello:
       orizzontale sul bordo inferiore anche con poche righe (`auto_shrink`)
 
 Verifica finale della fase e tag `fase-4`.
-
-## Fase 4 bis: da pianificare
-
-- [ ] T4.5 mDNS e NetBIOS per i nomi degli host (protocolli UDP)
-- [ ] T4.6 Comandi personalizzati dal menu contestuale (ssh, ping, apri nel browser);
-      argomenti sempre separati, mai tramite shell
-- [ ] T4.7 Salvataggio delle larghezze delle colonne (feature `persistence` di eframe)
-- [ ] T4.8 Banner HTTPS (richiede una libreria TLS)
 
 ## Fase 5: rifinitura e robustezza
 
@@ -147,3 +139,22 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [ ] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
 - [ ] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
       `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`
+
+## Fase 6 (v0.2): funzionalita
+
+Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
+
+- [ ] T6.1 NetBIOS node status (UDP 137): nome dell'host e MAC per gli host che
+      rispondono; e l'alternativa D alla restrizione di macOS 27 (T4.2-bis).
+      Prima T4.5
+- [ ] T6.2 mDNS: nomi veri dei dispositivi (oggi il DNS inverso del router da
+      `Host-001`, `Host-006`...); verificare il permesso "Rete locale" e il multicast
+      su macOS 27. Prima T4.5
+- [ ] T6.3 Comandi personalizzati dal menu contestuale (ssh, ping, apri nel browser);
+      argomenti sempre separati, mai tramite shell, solo l'IP validato come dato
+      variabile. Prima T4.6
+- [ ] T6.4 Salvataggio delle larghezze delle colonne (feature `persistence` di
+      eframe). Prima T4.7
+- [ ] T6.5 Banner HTTPS: serve una libreria TLS; verificare se esiste un backend
+      in Rust puro, altrimenti dichiarare il limite nel README. Prima T4.8
+- [ ] T6.6 Decisione su T4.2-bis (MAC su macOS 27) con i risultati di T6.1
