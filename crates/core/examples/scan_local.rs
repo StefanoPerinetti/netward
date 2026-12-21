@@ -24,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fetchers: Vec<Arc<dyn Fetcher>> = vec![
         Arc::new(PingFetcher),
         Arc::new(HostnameFetcher),
-        Arc::new(PortsFetcher),
+        Arc::new(PortsFetcher::new()),
     ];
 
     let mut handle = start_scan(targets, config, fetchers);

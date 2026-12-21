@@ -9,6 +9,7 @@
 
 use crate::{
     fetcher::{Fetcher, ScanContext},
+    fetchers::port_cache::{PortCache, PortScan},
     result::FetchValue,
 };
 use async_trait::async_trait;
@@ -262,8 +263,74 @@ async fn probe_banner(
     }
 }
 
-/// Banner dei servizi e dei web server (solo HTTP, niente TLS).
-pub struct BannerFetcher;
+/// Banner dei servizi e dei web server (solo HTTP, niente TLS). Con una
+/// cache condivisa sondata solo le porte gia note dalla scansione ports.
+pub struct BannerFetcher {
+    cache: Option<Arc<PortCache>>,
+}
+
+impl BannerFetcher {
+    /// Crea un fetcher senza cache: comportamento identico a prima (sonda
+    /// tutte le porte configurate).
+    pub fn new() -> Self {
+        Self { cache: None }
+    }
+
+    /// Crea un fetcher che legge (e consuma) le scansioni porte da
+    /// `cache`, condivisa via Arc con il fetcher ports.
+    pub fn with_cache(cache: Arc<PortCache>) -> Self {
+        Self { cache: Some(cache) }
+    }
+
+    /// Cache condivisa, solo per i test: consente di verificare con
+    /// `Arc::ptr_eq` che ports e banner usano la stessa istanza.
+    #[cfg(test)]
+    pub(crate) fn cache_for_test(&self) -> Option<&Arc<PortCache>> {
+        self.cache.as_ref()
+    }
+
+    /// Decide le porte da sondata per `ip` in base alla cache condivisa.
+    /// Senza cache sondata tutte le porte configurate; con cache consuma la
+    /// voce: se c'e un esito `Open` sondata solo quell'intersezione con le
+    /// porte configurate (esclusa la 443), se `Failed` o nessuna porta
+    /// utilizzabile non apre connessioni (`Skip`).
+    fn probe_plan(&self, ip: IpAddr, config_ports: &[u16]) -> ProbePlan {
+        let Some(cache) = &self.cache else {
+            return ProbePlan::Ports(banner_ports(config_ports));
+        };
+        match cache.take(ip) {
+            Some(PortScan::Open(open)) => {
+                let allowed = banner_ports(config_ports);
+                let filtered: Vec<u16> = open
+                    .iter()
+                    .copied()
+                    .filter(|p| allowed.contains(p))
+                    .collect();
+                if filtered.is_empty() {
+                    ProbePlan::Skip
+                } else {
+                    ProbePlan::Ports(filtered)
+                }
+            }
+            Some(PortScan::Failed) => ProbePlan::Skip,
+            None => ProbePlan::Ports(banner_ports(config_ports)),
+        }
+    }
+}
+
+impl Default for BannerFetcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Porte da sondata dal fetcher banner, in base alla cache condivisa.
+enum ProbePlan {
+    /// Sondata queste porte (gia ordinate, senza duplicati, 443 esclusa).
+    Ports(Vec<u16>),
+    /// Nessuna connessione: la cache ha un esito non utilizzabile.
+    Skip,
+}
 
 #[async_trait]
 impl Fetcher for BannerFetcher {
@@ -271,14 +338,19 @@ impl Fetcher for BannerFetcher {
         "banner"
     }
 
-    /// Per ogni porta di `ctx.config.ports` (esclusa la 443, al massimo
-    /// MAX_PARALLEL alla volta) raccoglie il banner del servizio. Rispetta
-    /// `timeout_ms` e il CancellationToken. Nessun banner raccolto ->
-    /// `NotAvailable`; altrimenti `Text` con `format_banners`. Non va mai in
-    /// panic.
+    /// Per ogni porta da sondata (esclusa la 443, al massimo MAX_PARALLEL
+    /// alla volta) raccoglie il banner del servizio. Rispetta `timeout_ms` e
+    /// il CancellationToken. Nessun banner raccolto -> `NotAvailable`;
+    /// altrimenti `Text` con `format_banners`. Non va mai in panic.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
-        let ports = banner_ports(&ctx.config.ports);
+        let ports = match self.probe_plan(ip, &ctx.config.ports) {
+            ProbePlan::Ports(ports) => ports,
+            ProbePlan::Skip => {
+                debug!(%ip, "banner saltato: cache senza porte utilizzabili");
+                return FetchValue::NotAvailable;
+            }
+        };
         let semaphore = Arc::new(Semaphore::new(MAX_PARALLEL));
         let mut tasks = Vec::with_capacity(ports.len());
         for port in ports {
@@ -313,6 +385,7 @@ mod tests {
     use crate::config::ScanConfig;
     use crate::result::FetchValue;
     use std::net::IpAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
@@ -359,6 +432,29 @@ mod tests {
             let response = "HTTP/1.1 200 OK\r\nServer: testd\r\nContent-Length: 0\r\n\r\n";
             let _ = stream.write_all(response.as_bytes()).await;
             drop(stream);
+        }
+    }
+
+    /// Server che conta le connessioni accettate e risponde con un banner
+    /// generico. Si ferma alla cancellazione del token o alla chiusura del
+    /// listener.
+    async fn counting_server(
+        listener: TcpListener,
+        counter: Arc<AtomicUsize>,
+        cancel: CancellationToken,
+    ) {
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => match accepted {
+                    Ok((mut stream, _)) => {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.write_all(b"counted\r\n").await;
+                        drop(stream);
+                    }
+                    Err(_) => break,
+                },
+                _ = cancel.cancelled() => break,
+            }
         }
     }
 
@@ -498,7 +594,7 @@ mod tests {
         let (listener, port) = open_listener().await;
         let server = tokio::spawn(fake_ssh_server(listener, "SSH-2.0-Test\r\n"));
         let ctx = context(2000, vec![port]);
-        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        let value = BannerFetcher::new().fetch(ipv4([127, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Text(format!("{port}: SSH-2.0-Test")));
         server.await.expect("task del server finto");
     }
@@ -534,7 +630,7 @@ mod tests {
         // rifiutata all'istante (porta chiusa).
         let (_, port) = open_listener().await;
         let ctx = context(1000, vec![port]);
-        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        let value = BannerFetcher::new().fetch(ipv4([127, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::NotAvailable);
     }
 
@@ -545,7 +641,7 @@ mod tests {
         let s1 = tokio::spawn(fake_ssh_server(l1, "A\r\n"));
         let s2 = tokio::spawn(fake_ssh_server(l2, "B\r\n"));
         let ctx = context(2000, vec![p2, p1]); // richieste volutamente disordinate
-        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        let value = BannerFetcher::new().fetch(ipv4([127, 0, 0, 1]), &ctx).await;
         let mut expected = vec![(p1, "A".to_string()), (p2, "B".to_string())];
         expected.sort_unstable_by_key(|(porta, _)| *porta);
         assert_eq!(value, FetchValue::Text(format_banners(&expected)));
@@ -559,13 +655,126 @@ mod tests {
         let (listener, port) = open_listener().await;
         let ctx = context(5000, vec![port]);
         ctx.cancel.cancel();
-        let value = BannerFetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        let value = BannerFetcher::new().fetch(ipv4([127, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::NotAvailable);
         drop(listener);
     }
 
+    // ---- BannerFetcher con cache condivisa ----
+
+    #[tokio::test]
+    async fn cache_open_sonda_solo_le_porte_della_cache() {
+        // Cache con Open([A]): il banner sondata solo A, mai B (contatore a 0).
+        let (listener_a, port_a) = open_listener().await;
+        let (listener_b, port_b) = open_listener().await;
+        let server_a = tokio::spawn(fake_ssh_server(listener_a, "A\r\n"));
+        let counter = Arc::new(AtomicUsize::new(0));
+        let cancel = CancellationToken::new();
+        let server_b = tokio::spawn(counting_server(
+            listener_b,
+            Arc::clone(&counter),
+            cancel.clone(),
+        ));
+        let cache = Arc::new(PortCache::new());
+        cache.record(ipv4([127, 0, 0, 1]), PortScan::Open(vec![port_a]));
+        let fetcher = BannerFetcher::with_cache(cache);
+        let ctx = context(2000, vec![port_a, port_b]);
+        let value = fetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        match &value {
+            FetchValue::Text(text) => assert!(
+                text.contains(&format!("{port_a}: A")),
+                "atteso banner di A, ottenuto {text}"
+            ),
+            other => panic!("atteso Text, ottenuto {other:?}"),
+        }
+        assert_eq!(
+            counter.load(Ordering::SeqCst),
+            0,
+            "la porta B non deve essere sondata"
+        );
+        cancel.cancel();
+        server_b.await.expect("server B");
+        server_a.await.expect("server A");
+    }
+
+    #[tokio::test]
+    async fn cache_open_vuota_not_available_senza_connessioni() {
+        // Cache con Open(vuoto): NotAvailable e nessuna connessione.
+        let (listener_a, port_a) = open_listener().await;
+        let (listener_b, port_b) = open_listener().await;
+        let counter = Arc::new(AtomicUsize::new(0));
+        let cancel = CancellationToken::new();
+        let server_a = tokio::spawn(counting_server(
+            listener_a,
+            Arc::clone(&counter),
+            cancel.clone(),
+        ));
+        let server_b = tokio::spawn(counting_server(
+            listener_b,
+            Arc::clone(&counter),
+            cancel.clone(),
+        ));
+        let cache = Arc::new(PortCache::new());
+        cache.record(ipv4([127, 0, 0, 1]), PortScan::Open(vec![]));
+        let fetcher = BannerFetcher::with_cache(cache);
+        let ctx = context(1000, vec![port_a, port_b]);
+        let value = fetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+        cancel.cancel();
+        server_a.await.expect("server A");
+        server_b.await.expect("server B");
+    }
+
+    #[tokio::test]
+    async fn cache_failed_not_available_senza_connessioni() {
+        // Cache con Failed: NotAvailable e nessuna connessione.
+        let (listener_a, port_a) = open_listener().await;
+        let (listener_b, port_b) = open_listener().await;
+        let counter = Arc::new(AtomicUsize::new(0));
+        let cancel = CancellationToken::new();
+        let server_a = tokio::spawn(counting_server(
+            listener_a,
+            Arc::clone(&counter),
+            cancel.clone(),
+        ));
+        let server_b = tokio::spawn(counting_server(
+            listener_b,
+            Arc::clone(&counter),
+            cancel.clone(),
+        ));
+        let cache = Arc::new(PortCache::new());
+        cache.record(ipv4([127, 0, 0, 1]), PortScan::Failed);
+        let fetcher = BannerFetcher::with_cache(cache);
+        let ctx = context(1000, vec![port_a, port_b]);
+        let value = fetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+        cancel.cancel();
+        server_a.await.expect("server A");
+        server_b.await.expect("server B");
+    }
+
+    #[tokio::test]
+    async fn cache_senza_voce_sonda_tutte_le_porte() {
+        // Nessuna voce per l'IP: comportamento attuale, sondate entrambe.
+        let (listener_a, port_a) = open_listener().await;
+        let (listener_b, port_b) = open_listener().await;
+        let server_a = tokio::spawn(fake_ssh_server(listener_a, "A\r\n"));
+        let server_b = tokio::spawn(fake_ssh_server(listener_b, "B\r\n"));
+        let cache = Arc::new(PortCache::new()); // vuota: nessuna voce per l'IP
+        let fetcher = BannerFetcher::with_cache(cache);
+        let ctx = context(2000, vec![port_a, port_b]);
+        let value = fetcher.fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        let mut expected = vec![(port_a, "A".to_string()), (port_b, "B".to_string())];
+        expected.sort_unstable_by_key(|(porta, _)| *porta);
+        assert_eq!(value, FetchValue::Text(format_banners(&expected)));
+        server_a.await.expect("server A");
+        server_b.await.expect("server B");
+    }
+
     #[test]
     fn name_e_stabile() {
-        assert_eq!(BannerFetcher.name(), "banner");
+        assert_eq!(BannerFetcher::new().name(), "banner");
     }
 }

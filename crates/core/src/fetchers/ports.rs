@@ -9,6 +9,7 @@
 
 use crate::{
     fetcher::{Fetcher, ScanContext},
+    fetchers::port_cache::{PortCache, PortScan},
     limits,
     result::FetchValue,
 };
@@ -69,8 +70,38 @@ enum ScanOutcome {
     FdExhausted,
 }
 
-/// TCP connect sulle porte configurate.
-pub struct PortsFetcher;
+/// TCP connect sulle porte configurate. Con una cache condivisa registra in
+/// coda l'esito della scansione, per essere consumato dal fetcher banner.
+pub struct PortsFetcher {
+    cache: Option<Arc<PortCache>>,
+}
+
+impl PortsFetcher {
+    /// Crea un fetcher senza cache: comportamento identico a prima (nessun
+    /// registro, nessuna condivisione con il banner).
+    pub fn new() -> Self {
+        Self { cache: None }
+    }
+
+    /// Crea un fetcher che registra l'esito della scansione in `cache`,
+    /// condivisa via Arc con il fetcher banner.
+    pub fn with_cache(cache: Arc<PortCache>) -> Self {
+        Self { cache: Some(cache) }
+    }
+
+    /// Cache condivisa, solo per i test: consente di verificare con
+    /// `Arc::ptr_eq` che ports e banner usano la stessa istanza.
+    #[cfg(test)]
+    pub(crate) fn cache_for_test(&self) -> Option<&Arc<PortCache>> {
+        self.cache.as_ref()
+    }
+}
+
+impl Default for PortsFetcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[async_trait]
 impl Fetcher for PortsFetcher {
@@ -85,7 +116,16 @@ impl Fetcher for PortsFetcher {
     /// elenco non affidabile.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
-        match scan_ports(ip, &ctx.config.ports, timeout, &ctx.cancel).await {
+        let outcome = scan_ports(ip, &ctx.config.ports, timeout, &ctx.cancel).await;
+        // Con cache condivisa: registra l'esito per il fetcher banner. Il
+        // valore restituito da fetch non cambia.
+        if let Some(cache) = &self.cache {
+            match &outcome {
+                ScanOutcome::Open(open) => cache.record(ip, PortScan::Open(open.clone())),
+                ScanOutcome::FdExhausted => cache.record(ip, PortScan::Failed),
+            }
+        }
+        match outcome {
             ScanOutcome::Open(open) => FetchValue::OpenPorts(open),
             ScanOutcome::FdExhausted => FetchValue::Error("troppi file aperti".to_string()),
         }
@@ -231,7 +271,9 @@ mod tests {
         let (listener, open) = open_listener().await;
         let closed = closed_port().await;
         let ctx = context(1000, vec![open, closed]);
-        let value = PortsFetcher.fetch(IpAddr::from([127, 0, 0, 1]), &ctx).await;
+        let value = PortsFetcher::new()
+            .fetch(IpAddr::from([127, 0, 0, 1]), &ctx)
+            .await;
         assert_eq!(value, FetchValue::OpenPorts(vec![open]));
         drop(listener);
     }
@@ -243,7 +285,9 @@ mod tests {
         let (l1, p1) = open_listener().await;
         let (l2, p2) = open_listener().await;
         let ctx = context(1000, vec![p2, p1, p2]);
-        let value = PortsFetcher.fetch(IpAddr::from([127, 0, 0, 1]), &ctx).await;
+        let value = PortsFetcher::new()
+            .fetch(IpAddr::from([127, 0, 0, 1]), &ctx)
+            .await;
         let mut expected = vec![p1, p2];
         expected.sort_unstable();
         assert_eq!(value, FetchValue::OpenPorts(expected));
@@ -258,7 +302,9 @@ mod tests {
         let ports: Vec<u16> = (1024..1088).collect();
         let ctx = context(400, ports);
         let start = Instant::now();
-        let value = PortsFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let value = PortsFetcher::new()
+            .fetch(IpAddr::from([192, 0, 2, 1]), &ctx)
+            .await;
         assert_eq!(value, FetchValue::OpenPorts(vec![]));
         let elapsed = start.elapsed();
         assert!(
@@ -275,15 +321,35 @@ mod tests {
         let ctx = context(5000, vec![open]);
         ctx.cancel.cancel();
         let start = Instant::now();
-        let value = PortsFetcher.fetch(IpAddr::from([127, 0, 0, 1]), &ctx).await;
+        let value = PortsFetcher::new()
+            .fetch(IpAddr::from([127, 0, 0, 1]), &ctx)
+            .await;
         assert_eq!(value, FetchValue::OpenPorts(vec![]));
         assert!(start.elapsed() < Duration::from_secs(1));
         drop(listener);
     }
 
+    #[tokio::test]
+    async fn cache_registra_le_porte_aperte() {
+        // Con cache condivisa: fetch registra le porte aperte (ordinate) e
+        // il valore restituito non cambia.
+        let (listener, open) = open_listener().await;
+        let closed = closed_port().await;
+        let cache = Arc::new(PortCache::new());
+        let fetcher = PortsFetcher::with_cache(Arc::clone(&cache));
+        let ctx = context(1000, vec![open, closed]);
+        let value = fetcher.fetch(IpAddr::from([127, 0, 0, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::OpenPorts(vec![open]));
+        assert_eq!(
+            cache.take(IpAddr::from([127, 0, 0, 1])),
+            Some(PortScan::Open(vec![open]))
+        );
+        drop(listener);
+    }
+
     #[test]
     fn name_e_stabile() {
-        assert_eq!(PortsFetcher.name(), "ports");
+        assert_eq!(PortsFetcher::new().name(), "ports");
     }
 
     #[test]

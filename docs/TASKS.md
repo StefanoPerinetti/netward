@@ -129,6 +129,9 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       con timeout 1000 ms). Soluzione: `PortCache` condivisa, creata in
       `default_fetchers()`; il banner sonda solo le porte risultate aperte.
       Il trait `Fetcher` non cambia
+- [ ] T5.2b-fix Il banner non aspetta il timeout se la risposta e gia completa
+      (router: `-p 80` costa 1,0 s perche non chiude la connessione); fine lettura
+      alla fine degli header HTTP o alla prima riga
 - [ ] T5.2c (facoltativo, bassa priorita) Con un limite di file bloccato e basso la
       concorrenza e calcolata sul caso peggiore (porte aperte) anche per gli host
       morti, che usano un solo file: 260 s per una /24 con limite 20. Valutare due
