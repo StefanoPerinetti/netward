@@ -124,12 +124,12 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [ ] T5.2 (priorita bassa: su macOS 27 il MAC non e disponibile e non si
       puo verificare sulla LAN) Cache ARP condivisa tra `MacFetcher` e `VendorFetcher`
       (una sola lettura per scansione)
-- [ ] T5.2b Evitare le attese doppie: su una porta filtrata `PortsFetcher` e
+- [x] T5.2b Evitare le attese doppie: su una porta filtrata `PortsFetcher` e
       `BannerFetcher` aspettano ciascuno un timeout (visto: 2,0 s per un solo host
       con timeout 1000 ms). Soluzione: `PortCache` condivisa, creata in
       `default_fetchers()`; il banner sonda solo le porte risultate aperte.
       Il trait `Fetcher` non cambia
-- [ ] T5.2b-fix Il banner non aspetta il timeout se la risposta e gia completa
+- [x] T5.2b-fix Il banner non aspetta il timeout se la risposta e gia completa
       (router: `-p 80` costa 1,0 s perche non chiude la connessione); fine lettura
       alla fine degli header HTTP o alla prima riga
 - [ ] T5.2c (facoltativo, bassa priorita) Con un limite di file bloccato e basso la
