@@ -2,9 +2,14 @@
 //!
 //! Le connect sono lanciate come task tokio e limitate a MAX_PARALLEL
 //! connessioni simultanee per host tramite `tokio::sync::Semaphore`.
+//! Se i file descriptor si esauriscono (EMFILE/ENFILE) la connect viene
+//! ritentata fino a 3 volte con pausa di 50 ms; se continua a fallire
+//! l'intero fetcher ritorna FetchValue::Error, mai una porta "chiusa"
+//! non affidabile.
 
 use crate::{
     fetcher::{Fetcher, ScanContext},
+    limits,
     result::FetchValue,
 };
 use async_trait::async_trait;
@@ -18,6 +23,52 @@ use tracing::debug;
 /// Numero massimo di connessioni TCP simultanee per singolo host.
 const MAX_PARALLEL: usize = 32;
 
+/// Tentativi di retry oltre al tentativo iniziale quando la connect fallisce
+/// per file descriptor esauriti.
+const FD_RETRIES: u8 = 3;
+
+/// Pausa tra un tentativo e il successivo in caso di EMFILE/ENFILE.
+const FD_RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// Esito della classificazione di un errore di connect TCP.
+#[derive(Debug, PartialEq, Eq)]
+enum ConnectOutcome {
+    /// Porta chiusa (o errore non correlato alle risorse): il risultato e
+    /// affidabile, la porta non accetta connessioni.
+    Closed,
+    /// File descriptor esauriti: il risultato non e affidabile, serve retry.
+    FdExhausted,
+}
+
+/// Classifica un errore di connect: EMFILE/ENFILE sono errori delle nostre
+/// risorse (retry), tutto il resto conta come porta chiusa. Funzione pura.
+fn classify_connect_error(e: &std::io::Error) -> ConnectOutcome {
+    if limits::is_fd_exhausted(e) {
+        ConnectOutcome::FdExhausted
+    } else {
+        ConnectOutcome::Closed
+    }
+}
+
+/// Esito di una singola prova verso una porta.
+#[derive(Debug, PartialEq, Eq)]
+enum ProbeResult {
+    /// La porta accetta la connessione.
+    Open,
+    /// Porta chiusa o prova non conclusa (timeout, cancellazione).
+    Closed,
+    /// File descriptor esauriti anche dopo i retry: risultato non affidabile.
+    FdExhausted,
+}
+
+/// Esito della scansione completa delle porte di un host.
+enum ScanOutcome {
+    /// Porte aperte rilevate (risultato affidabile).
+    Open(Vec<u16>),
+    /// File descriptor esauriti: il risultato non e affidabile.
+    FdExhausted,
+}
+
 /// TCP connect sulle porte configurate.
 pub struct PortsFetcher;
 
@@ -29,22 +80,27 @@ impl Fetcher for PortsFetcher {
 
     /// Probe TCP connect sulle porte di `ctx.config.ports`, al massimo
     /// MAX_PARALLEL alla volta. Rispetta `timeout_ms` e il CancellationToken:
-    /// alla cancellazione ritorna le porte aperte rilevate finora.
+    /// alla cancellazione ritorna le porte aperte rilevate finora. Se i file
+    /// descriptor si esauriscono ritorna FetchValue::Error invece di un
+    /// elenco non affidabile.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
-        let open = scan_ports(ip, &ctx.config.ports, timeout, &ctx.cancel).await;
-        FetchValue::OpenPorts(open)
+        match scan_ports(ip, &ctx.config.ports, timeout, &ctx.cancel).await {
+            ScanOutcome::Open(open) => FetchValue::OpenPorts(open),
+            ScanOutcome::FdExhausted => FetchValue::Error("troppi file aperti".to_string()),
+        }
     }
 }
 
 /// Probe una TCP connect per ogni porta (uniche) con al massimo MAX_PARALLEL
-/// connessioni in volo. Ritorna le porte aperte in ordine crescente.
+/// connessioni in volo. Ritorna le porte aperte in ordine crescente, oppure
+/// FdExhausted se almeno una prova e fallita per file descriptor esauriti.
 async fn scan_ports(
     ip: IpAddr,
     ports: &[u16],
     timeout: Duration,
     cancel: &CancellationToken,
-) -> Vec<u16> {
+) -> ScanOutcome {
     let mut unique = ports.to_vec();
     unique.sort_unstable();
     unique.dedup();
@@ -64,18 +120,28 @@ async fn scan_ports(
         }));
     }
     let mut open_ports = Vec::new();
+    let mut fd_exhausted = false;
     for task in tasks {
-        if let Ok((port, true)) = task.await {
-            open_ports.push(port);
+        if let Ok((port, result)) = task.await {
+            match result {
+                ProbeResult::Open => open_ports.push(port),
+                ProbeResult::FdExhausted => fd_exhausted = true,
+                ProbeResult::Closed => {}
+            }
         }
     }
+    if fd_exhausted {
+        return ScanOutcome::FdExhausted;
+    }
     open_ports.sort_unstable(); // gia ordinate: il contratto resta esplicito
-    open_ports
+    ScanOutcome::Open(open_ports)
 }
 
 /// Una singola prova: attende un permit dal semaphore (limite di
 /// MAX_PARALLEL connect realmente in volo), poi connect con timeout e
-/// rispetto della cancellazione. True se la porta accetta la connessione.
+/// rispetto della cancellazione. Se la connect fallisce per file descriptor
+/// esauriti attende FD_RETRY_DELAY e ritenta fino a FD_RETRIES volte; se
+/// fallisce di nuovo il risultato e non affidabile (FdExhausted).
 /// Il semaphore arriva per valore (Arc): acquire_owned richiede Arc<Self>.
 async fn probe_once(
     semaphore: Arc<Semaphore>,
@@ -83,19 +149,45 @@ async fn probe_once(
     port: u16,
     timeout: Duration,
     cancel: &CancellationToken,
-) -> bool {
+) -> ProbeResult {
     let Ok(permit) = semaphore.acquire_owned().await else {
-        return false; // semaphore chiuso: non accade in questo modulo
+        return ProbeResult::Closed; // semaphore chiuso: non accade in questo modulo
     };
     let _permit = permit;
-    let open = tokio::select! {
-        result = tokio::time::timeout(timeout, tokio::net::TcpStream::connect((ip, port))) => {
-            matches!(result, Ok(Ok(_)))
+    let mut retries = 0;
+    loop {
+        let result = tokio::select! {
+            result = tokio::time::timeout(timeout, tokio::net::TcpStream::connect((ip, port))) => {
+                match result {
+                    Ok(Ok(_)) => ProbeResult::Open,
+                    Ok(Err(error)) => match classify_connect_error(&error) {
+                        ConnectOutcome::FdExhausted => ProbeResult::FdExhausted,
+                        ConnectOutcome::Closed => ProbeResult::Closed,
+                    },
+                    Err(_) => ProbeResult::Closed, // timeout: porta chiusa
+                }
+            }
+            _ = cancel.cancelled() => return ProbeResult::Closed,
+        };
+        match result {
+            ProbeResult::Open | ProbeResult::Closed => {
+                debug!(%ip, port, open = result == ProbeResult::Open, "probe porta TCP");
+                return result;
+            }
+            ProbeResult::FdExhausted if retries < FD_RETRIES => {
+                retries += 1;
+                debug!(%ip, port, retry = retries, "fd esauriti: ritento la connect");
+                tokio::select! {
+                    _ = tokio::time::sleep(FD_RETRY_DELAY) => {}
+                    _ = cancel.cancelled() => return ProbeResult::Closed,
+                }
+            }
+            ProbeResult::FdExhausted => {
+                debug!(%ip, port, "fd esauriti: prova non affidabile");
+                return ProbeResult::FdExhausted;
+            }
         }
-        _ = cancel.cancelled() => false,
-    };
-    debug!(%ip, port, open, "probe porta TCP");
-    open
+    }
 }
 
 #[cfg(test)]
@@ -192,5 +284,35 @@ mod tests {
     #[test]
     fn name_e_stabile() {
         assert_eq!(PortsFetcher.name(), "ports");
+    }
+
+    #[test]
+    fn classify_connect_error_distingue_fd_esauriti_da_porta_chiusa() {
+        use std::io::{Error, ErrorKind};
+        // EMFILE/ENFILE: le risorse del nostro processo sono esaurite.
+        assert_eq!(
+            classify_connect_error(&Error::from_raw_os_error(24)),
+            ConnectOutcome::FdExhausted
+        );
+        assert_eq!(
+            classify_connect_error(&Error::from_raw_os_error(23)),
+            ConnectOutcome::FdExhausted
+        );
+        // Ogni altro errore: la porta conta come chiusa.
+        assert_eq!(
+            classify_connect_error(&Error::new(ErrorKind::ConnectionRefused, "rifiuto")),
+            ConnectOutcome::Closed
+        );
+        assert_eq!(
+            classify_connect_error(&Error::new(ErrorKind::TimedOut, "timeout")),
+            ConnectOutcome::Closed
+        );
+        assert_eq!(
+            classify_connect_error(&Error::new(
+                ErrorKind::NetworkUnreachable,
+                "irraggiungibile"
+            )),
+            ConnectOutcome::Closed
+        );
     }
 }

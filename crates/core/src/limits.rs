@@ -1,0 +1,105 @@
+//! Rilevamento di risorse di sistema esaurite (file descriptor, buffer di
+//! rete) e calcolo della concorrenza sicura in base al limite di file.
+
+/// File descriptor riservati al processo: non vanno mai conceduti alle
+/// connessioni di rete (socket, file di log, ecc.).
+const RESERVED_FDS: u64 = 64;
+
+/// True se l'errore indica file descriptor esauriti: EMFILE (24, troppi file
+/// per il processo) o ENFILE (23, troppi file nel sistema).
+pub fn is_fd_exhausted(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(24) | Some(23))
+}
+
+/// True se l'errore indica risorse di sistema esaurite: file descriptor
+/// (EMFILE/ENFILE) oppure buffer di rete (ENOBUFS: 55 su macOS, 105 su
+/// Linux). Su altri sistemi conta solo is_fd_exhausted.
+pub fn is_resource_exhausted(e: &std::io::Error) -> bool {
+    if is_fd_exhausted(e) {
+        return true;
+    }
+    match e.raw_os_error() {
+        Some(55) if cfg!(target_os = "macos") => true,
+        Some(105) if cfg!(target_os = "linux") => true,
+        _ => false,
+    }
+}
+
+/// Calcola quante host possono essere scansionate in parallelo senza
+/// esaurire i file descriptor. `requested` e il numero di host desiderato,
+/// `fd_limit` il limite di file del processo, `ports_in_parallel` le connect
+/// TCP simultanee per host. Per ogni host si contano
+/// `ports_in_parallel.min(32) + 4` file; il risultato e limitato tra 1 e
+/// `requested.max(1)` (clamp panica se min > max, da cui il max(1)).
+pub fn safe_concurrency(requested: usize, fd_limit: u64, ports_in_parallel: usize) -> usize {
+    if fd_limit <= RESERVED_FDS {
+        return 1;
+    }
+    let per_host = (ports_in_parallel.min(32) + 4) as u64;
+    let available = (fd_limit - RESERVED_FDS) / per_host;
+    let max = requested.max(1) as u64;
+    available.clamp(1, max) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn is_fd_exhausted_rileva_emfile_e_enfile() {
+        assert!(is_fd_exhausted(&Error::from_raw_os_error(24))); // EMFILE
+        assert!(is_fd_exhausted(&Error::from_raw_os_error(23))); // ENFILE
+    }
+
+    #[test]
+    fn is_fd_exhausted_ignora_altri_errori() {
+        assert!(!is_fd_exhausted(&Error::new(
+            ErrorKind::ConnectionRefused,
+            "rifiuto"
+        )));
+        assert!(!is_fd_exhausted(&Error::new(
+            ErrorKind::TimedOut,
+            "timeout"
+        )));
+        assert!(!is_fd_exhausted(&Error::new(
+            ErrorKind::NotFound,
+            "assente"
+        )));
+    }
+
+    #[test]
+    fn is_resource_exhausted_incluse_fd_e_buffer_di_rete() {
+        // Stessi casi di is_fd_exhausted.
+        assert!(is_resource_exhausted(&Error::from_raw_os_error(24)));
+        assert!(is_resource_exhausted(&Error::from_raw_os_error(23)));
+        // ENOBUFS: codice diverso per sistema operativo.
+        #[cfg(target_os = "macos")]
+        assert!(is_resource_exhausted(&Error::from_raw_os_error(55)));
+        #[cfg(target_os = "linux")]
+        assert!(is_resource_exhausted(&Error::from_raw_os_error(105)));
+        // Altri errori: no.
+        assert!(!is_resource_exhausted(&Error::new(
+            ErrorKind::ConnectionRefused,
+            "rifiuto"
+        )));
+        assert!(!is_resource_exhausted(&Error::new(
+            ErrorKind::TimedOut,
+            "timeout"
+        )));
+    }
+
+    #[test]
+    fn safe_concurrency_casi_noti() {
+        // 192/7 = 27 host da 7 file ciascuno.
+        assert_eq!(safe_concurrency(200, 256, 3), 27);
+        // 100 porte contano 32: per_host = 36, 192/36 = 5.
+        assert_eq!(safe_concurrency(200, 256, 100), 5);
+        // Risorse abbondanti: il limite e il numero richiesto.
+        assert_eq!(safe_concurrency(200, 10240, 3), 200);
+        // Limite sotto la riserva: sempre almeno 1.
+        assert_eq!(safe_concurrency(200, 50, 3), 1);
+        // Richiesta nulla: il minimo e 1.
+        assert_eq!(safe_concurrency(0, 256, 3), 1);
+    }
+}

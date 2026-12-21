@@ -4,6 +4,7 @@
 //! `std::io::Read` (implementato da socket2 per `Socket` e per `&Socket`),
 //! senza buffer `MaybeUninit`.
 
+use crate::limits;
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::io::{ErrorKind, Read, Result as IoResult};
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -23,6 +24,9 @@ pub enum ProbeOutcome {
     TimedOut,
     /// Creazione del socket ICMP fallita: serve il fallback TCP.
     SocketUnavailable,
+    /// Risorse di sistema esaurite (file aperti o buffer di rete): risultato
+    /// non affidabile, non va trattato come host morto.
+    ResourceExhausted,
 }
 
 /// Esegue una prova ICMP echo verso `dest`. E bloccante: va chiamata dentro
@@ -33,14 +37,37 @@ pub enum ProbeOutcome {
 pub fn icmp_ping(dest: Ipv4Addr, timeout: Duration) -> ProbeOutcome {
     let socket = match Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4)) {
         Ok(socket) => socket,
-        Err(_) => return ProbeOutcome::SocketUnavailable,
+        Err(error) => return classify_socket_error(&error),
     };
     let start = Instant::now();
-    if send_echo_request(&socket, dest, timeout).is_err() {
-        // Errore di invio (es. rete non raggiungibile): host considerato morto.
-        return ProbeOutcome::TimedOut;
+    if let Err(error) = send_echo_request(&socket, dest, timeout) {
+        // Errore di invio: se dipende dalle nostre risorse il risultato non
+        // e affidabile, altrimenti host considerato morto.
+        return classify_send_error(&error);
     }
     wait_echo_reply(&socket, start, timeout, dest)
+}
+
+/// Classifica un errore di creazione del socket ICMP: file descriptor
+/// esauriti -> ResourceExhausted (risultato non affidabile), qualsiasi altro
+/// errore -> SocketUnavailable (serve il fallback TCP).
+fn classify_socket_error(e: &std::io::Error) -> ProbeOutcome {
+    if limits::is_fd_exhausted(e) {
+        ProbeOutcome::ResourceExhausted
+    } else {
+        ProbeOutcome::SocketUnavailable
+    }
+}
+
+/// Classifica un errore di invio ICMP: risorse di sistema esaurite (file
+/// aperti o buffer di rete) -> ResourceExhausted, qualsiasi altro errore ->
+/// TimedOut (host considerato morto).
+fn classify_send_error(e: &std::io::Error) -> ProbeOutcome {
+    if limits::is_resource_exhausted(e) {
+        ProbeOutcome::ResourceExhausted
+    } else {
+        ProbeOutcome::TimedOut
+    }
 }
 
 /// Imposta i timeout e invia la echo request. Err se l'invio fallisce.
@@ -195,11 +222,69 @@ mod tests {
     #[test]
     fn icmp_ping_localhost_risponde() {
         // La loopback risponde sempre: Alive atteso. SocketUnavailable e
-        // accettato solo se l'ambiente vieta i socket DGRAM ICMP (niente panic).
+        // ResourceExhausted sono accettati solo se l'ambiente vieta i socket
+        // DGRAM ICMP o le risorse sono esaurite (niente panic).
         match icmp_ping(Ipv4Addr::LOCALHOST, Duration::from_millis(500)) {
             ProbeOutcome::Alive(rtt_ms) => assert!(rtt_ms < 1000),
-            ProbeOutcome::SocketUnavailable => {}
+            ProbeOutcome::SocketUnavailable | ProbeOutcome::ResourceExhausted => {}
             ProbeOutcome::TimedOut => panic!("localhost deve rispondere al ping"),
         }
+    }
+
+    #[test]
+    fn classify_socket_error_distingue_risorse_da_socket_non_disponibile() {
+        use std::io::Error;
+        // EMFILE/ENFILE: le risorse del nostro processo sono esaurite.
+        assert_eq!(
+            classify_socket_error(&Error::from_raw_os_error(24)),
+            ProbeOutcome::ResourceExhausted
+        );
+        assert_eq!(
+            classify_socket_error(&Error::from_raw_os_error(23)),
+            ProbeOutcome::ResourceExhausted
+        );
+        // Ogni altro errore: socket non disponibile, serve il fallback TCP.
+        assert_eq!(
+            classify_socket_error(&Error::new(ErrorKind::PermissionDenied, "vietato")),
+            ProbeOutcome::SocketUnavailable
+        );
+        assert_eq!(
+            classify_socket_error(&Error::new(ErrorKind::Unsupported, "non supportato")),
+            ProbeOutcome::SocketUnavailable
+        );
+    }
+
+    #[test]
+    fn classify_send_error_distingue_risorse_da_timeout() {
+        use std::io::Error;
+        // EMFILE/ENFILE: risorse esaurite, risultato non affidabile.
+        assert_eq!(
+            classify_send_error(&Error::from_raw_os_error(24)),
+            ProbeOutcome::ResourceExhausted
+        );
+        assert_eq!(
+            classify_send_error(&Error::from_raw_os_error(23)),
+            ProbeOutcome::ResourceExhausted
+        );
+        // ENOBUFS: codice diverso per sistema operativo.
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            classify_send_error(&Error::from_raw_os_error(55)),
+            ProbeOutcome::ResourceExhausted
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            classify_send_error(&Error::from_raw_os_error(105)),
+            ProbeOutcome::ResourceExhausted
+        );
+        // Ogni altro errore (es. rete non raggiungibile): host morto.
+        assert_eq!(
+            classify_send_error(&Error::new(ErrorKind::TimedOut, "timeout")),
+            ProbeOutcome::TimedOut
+        );
+        assert_eq!(
+            classify_send_error(&Error::new(ErrorKind::ConnectionRefused, "rifiuto")),
+            ProbeOutcome::TimedOut
+        );
     }
 }

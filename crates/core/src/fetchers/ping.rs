@@ -1,5 +1,6 @@
 use crate::{
     fetcher::{Fetcher, ScanContext},
+    limits,
     result::FetchValue,
 };
 use async_trait::async_trait;
@@ -23,8 +24,9 @@ impl Fetcher for PingFetcher {
     }
 
     /// Ping ICMP non privilegiato; se il socket ICMP non e disponibile
-    /// ripiega su TCP connect sulle porte configurate. Restituisce sempre
-    /// Alive o Dead, mai panic. Gli indirizzi non IPv4 sono Considerati
+    /// ripiega su TCP connect sulle porte configurate. Restituisce Alive o
+    /// Dead, oppure Error se le risorse di sistema sono esaurite (risultato
+    /// non affidabile); mai panic. Gli indirizzi non IPv4 sono Considerati
     /// morti perche l'MVP supporta solo IPv4 (vedi SPEC).
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let IpAddr::V4(ipv4) = ip else {
@@ -34,6 +36,9 @@ impl Fetcher for PingFetcher {
             ProbeOutcome::Alive(rtt_ms) => FetchValue::Alive { rtt_ms },
             ProbeOutcome::TimedOut => FetchValue::Dead,
             ProbeOutcome::SocketUnavailable => tcp_fallback(ipv4, ctx).await,
+            ProbeOutcome::ResourceExhausted => {
+                FetchValue::Error("risorse di sistema esaurite".to_string())
+            }
         }
     }
 }
@@ -52,7 +57,9 @@ async fn icmp_probe(ipv4: Ipv4Addr, ctx: &ScanContext) -> ProbeOutcome {
 
 /// Fallback TCP: tenta la connect sulle porte configurate. Una connessione
 /// riuscita o rifiutata ("connection refused") indica un host vivo; ogni
-/// tentativo rispetta timeout_ms e il CancellationToken.
+/// tentativo rispetta timeout_ms e il CancellationToken. Se la connect
+/// fallisce per file descriptor esauriti il risultato non e affidabile:
+/// si ritorna Error invece di Dead.
 async fn tcp_fallback(ipv4: Ipv4Addr, ctx: &ScanContext) -> FetchValue {
     let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
     for port in &ctx.config.ports {
@@ -68,6 +75,9 @@ async fn tcp_fallback(ipv4: Ipv4Addr, ctx: &ScanContext) -> FetchValue {
             Some(Ok(_)) => return FetchValue::Alive { rtt_ms },
             Some(Err(error)) if error.kind() == ErrorKind::ConnectionRefused => {
                 return FetchValue::Alive { rtt_ms }
+            }
+            Some(Err(error)) if limits::is_fd_exhausted(&error) => {
+                return FetchValue::Error("troppi file aperti".to_string());
             }
             _ => continue, // timeout o altro errore: prova la porta successiva
         }
