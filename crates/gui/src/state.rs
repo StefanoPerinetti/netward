@@ -231,8 +231,17 @@ impl AppState {
                 self.done = done;
                 self.total = total;
             }
-            // Da Stopping si passa comunque a Finished.
-            ScanEvent::Finished => self.phase = ScanPhase::Finished,
+            // Da Stopping si passa comunque a Finished. All'arrivo di
+            // Finished, se status_message e vuoto, viene impostato il
+            // riepilogo degli host con errori di risorse.
+            ScanEvent::Finished => {
+                self.phase = ScanPhase::Finished;
+                if self.status_message.is_empty() {
+                    if let Some(msg) = error_summary_message(&self.rows) {
+                        self.status_message = msg;
+                    }
+                }
+            }
             ScanEvent::HostStarted(_) => {}
         }
     }
@@ -304,6 +313,45 @@ fn rtt_of(r: &HostResult) -> Option<u32> {
     match r.values.get("ping") {
         Some(FetchValue::Alive { rtt_ms }) => Some(*rtt_ms),
         _ => None,
+    }
+}
+
+/// True se il fetcher "ping" ha riportato un errore.
+fn ping_error(r: &HostResult) -> bool {
+    matches!(r.values.get("ping"), Some(FetchValue::Error(_)))
+}
+
+/// Conta gli host in cui almeno un valore e `FetchValue::Error`. E una
+/// funzione pura: non modifica i risultati e non dipende da I/O.
+pub fn error_count(results: &[HostResult]) -> usize {
+    results
+        .iter()
+        .filter(|r| r.values.values().any(|v| matches!(v, FetchValue::Error(_))))
+        .count()
+}
+
+/// Messaggio di riepilogo per gli host con errori di risorse (GUI); `None`
+/// se nessun host e in errore (il messaggio non viene mostrato).
+pub fn error_summary_message(results: &[HostResult]) -> Option<String> {
+    let count = error_count(results);
+    if count == 0 {
+        None
+    } else {
+        Some(format!(
+            "{count} host non verificati per errori di risorse (troppi file aperti?): abbassa i thread nelle Preferenze."
+        ))
+    }
+}
+
+/// Avviso di concorrenza ridotta per il limite di file aperti (GUI); `None`
+/// se `effective` non e inferiore a `threads` (nessun avviso necessario).
+pub fn concurrency_warning(threads: usize, effective: usize) -> Option<String> {
+    if effective < threads {
+        Some(format!(
+            "Concorrenza ridotta da {threads} a {effective} per il limite di file aperti."
+        ))
+    } else {
+        None
     }
 }
 
@@ -418,6 +466,8 @@ pub fn cell_text(r: &HostResult, col: Column) -> String {
         Column::Status => {
             if r.is_alive() {
                 "vivo".to_string()
+            } else if ping_error(r) {
+                "errore".to_string()
             } else {
                 "morto".to_string()
             }
@@ -511,6 +561,19 @@ mod tests {
             s.apply_event(ScanEvent::HostDone(r));
         }
         s
+    }
+
+    /// Host con ping in errore (errore di risorse, es. troppi file aperti).
+    fn error_host(ip: &str) -> HostResult {
+        let mut values = BTreeMap::new();
+        values.insert(
+            "ping".to_string(),
+            FetchValue::Error("troppi file aperti".to_string()),
+        );
+        HostResult {
+            ip: ip.parse().unwrap(),
+            values,
+        }
     }
 
     #[test]
@@ -950,5 +1013,100 @@ mod tests {
         s.toggle_sort(Column::Banner);
         // "aaa" prima di "zzz" ignorando le casse.
         assert_eq!(s.view().to_vec(), vec![1, 0]);
+    }
+
+    #[test]
+    fn error_count_con_zero_uno_e_tre_host() {
+        // Nessun host: nessun errore.
+        assert_eq!(error_count(&[]), 0);
+        // Un host con ping in errore: un errore.
+        let uno = vec![error_host("10.0.0.1")];
+        assert_eq!(error_count(&uno), 1);
+        // Tre host: uno vivo, uno con ping in errore, uno morto ma con un
+        // altro valore in errore (basta un solo valore in errore per contare).
+        let mut values = BTreeMap::new();
+        values.insert("ping".to_string(), FetchValue::Dead);
+        values.insert("vendor".to_string(), FetchValue::Error("boom".to_string()));
+        let morto_con_errore = HostResult {
+            ip: "10.0.0.3".parse().unwrap(),
+            values,
+        };
+        let tre = vec![
+            host("10.0.0.1", Some(1), None, vec![]),
+            error_host("10.0.0.2"),
+            morto_con_errore,
+        ];
+        assert_eq!(error_count(&tre), 2);
+    }
+
+    #[test]
+    fn cell_text_status_errore_con_ping_error() {
+        let r = error_host("10.0.0.1");
+        assert_eq!(cell_text(&r, Column::Status), "errore");
+        // Vivo e morto restano invariati.
+        let vivo = host("10.0.0.2", Some(1), None, vec![]);
+        assert_eq!(cell_text(&vivo, Column::Status), "vivo");
+        let morto = host("10.0.0.3", None, None, vec![]);
+        assert_eq!(cell_text(&morto, Column::Status), "morto");
+    }
+
+    #[test]
+    fn error_summary_message_assente_senza_errori() {
+        let results = vec![host("10.0.0.1", Some(1), None, vec![])];
+        assert!(error_summary_message(&results).is_none());
+    }
+
+    #[test]
+    fn error_summary_message_presente_con_errori() {
+        let results = vec![error_host("10.0.0.1")];
+        let msg = error_summary_message(&results).expect("messaggio atteso");
+        assert!(msg.contains("1 host non verificati"), "msg: {msg}");
+        assert!(
+            msg.contains("abbassa i thread nelle Preferenze"),
+            "msg: {msg}"
+        );
+    }
+
+    #[test]
+    fn finished_imposta_riepilogo_errori_se_status_vuoto() {
+        let mut s = AppState::new();
+        s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
+        s.apply_event(ScanEvent::Finished);
+        assert!(
+            s.status_message.contains("non verificati"),
+            "status: {}",
+            s.status_message
+        );
+    }
+
+    #[test]
+    fn finished_non_sovrascrive_status_message_esistente() {
+        let mut s = AppState::new();
+        s.status_message = "altro messaggio".to_string();
+        s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
+        s.apply_event(ScanEvent::Finished);
+        assert_eq!(s.status_message, "altro messaggio");
+    }
+
+    #[test]
+    fn finished_senza_errori_non_imposta_riepilogo() {
+        let mut s = AppState::new();
+        s.apply_event(ScanEvent::HostDone(host("10.0.0.1", Some(1), None, vec![])));
+        s.apply_event(ScanEvent::Finished);
+        assert!(s.status_message.is_empty());
+    }
+
+    #[test]
+    fn concurrency_warning_gui_nessuno_se_effective_non_minore() {
+        assert!(concurrency_warning(200, 200).is_none());
+    }
+
+    #[test]
+    fn concurrency_warning_gui_messaggio_se_effective_minore() {
+        let msg = concurrency_warning(200, 27).expect("avviso atteso");
+        assert_eq!(
+            msg,
+            "Concorrenza ridotta da 200 a 27 per il limite di file aperti."
+        );
     }
 }

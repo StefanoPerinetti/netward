@@ -115,11 +115,14 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [x] T5.1b Alzare il limite di file aperti all'avvio (CLI e GUI) e ridurre
       automaticamente la concorrenza in `start_scan` (richiede la dipendenza
       `rlimit`, aggiunta dall'utente)
-- [ ] T5.1c Segnalare in CLI e GUI gli host con errori di risorse
+- [x] T5.1c Segnalare in CLI e GUI gli host con errori di risorse
       (include: CSV `alive = error` e avviso visibile di concorrenza ridotta,
       il `tracing::warn!` del core non si vede perche manca un subscriber)
       (stato "errore", riepilogo finale)
-- [ ] T5.2 Cache ARP condivisa tra `MacFetcher` e `VendorFetcher`
+- [ ] T5.1c-fix GUI: il riepilogo degli host non verificati non deve sparire quando
+      c'e gia l'avviso di concorrenza ridotta (oggi `status_message` ne ospita uno solo)
+- [ ] T5.2 (priorita bassa: su macOS 27 il MAC non e disponibile e non si
+      puo verificare sulla LAN) Cache ARP condivisa tra `MacFetcher` e `VendorFetcher`
       (una sola lettura per scansione)
 - [ ] T5.2b Evitare le attese doppie: su una porta filtrata `PortsFetcher` e
       `BannerFetcher` aspettano ciascuno un timeout (visto: 2,0 s per un solo host

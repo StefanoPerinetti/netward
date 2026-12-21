@@ -25,7 +25,8 @@ pub fn export(results: &[HostResult], format: ExportFormat, out: &mut dyn Write)
 }
 
 /// CSV: intestazione fissa e una riga per host; le porte aperte sono
-/// separate da punto e virgola. Gli host morti hanno campi vuoti.
+/// separate da punto e virgola. Gli host morti hanno campi vuoti; la
+/// colonna "alive" vale "true", "false" oppure "error" (ping in errore).
 fn export_csv(results: &[HostResult], out: &mut dyn Write) -> Result<()> {
     let mut writer = csv::Writer::from_writer(out);
     writer
@@ -48,8 +49,10 @@ fn export_csv(results: &[HostResult], out: &mut dyn Write) -> Result<()> {
 }
 
 /// Costruisce la riga CSV di un host: `ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner`.
-/// I campi mac, vendor e banner usano il contenuto di `FetchValue::Text`;
-/// `NotAvailable`, `Error` e valori assenti producono campi vuoti.
+/// La colonna "alive" vale "true" (ping Alive), "error" (ping in errore)
+/// oppure "false" (negli altri casi). I campi mac, vendor e banner usano il
+/// contenuto di `FetchValue::Text`; `NotAvailable`, `Error` e valori assenti
+/// producono campi vuoti.
 fn csv_row(result: &HostResult) -> [String; 8] {
     let rtt_ms = match result.values.get("ping") {
         Some(FetchValue::Alive { rtt_ms }) => rtt_ms.to_string(),
@@ -77,7 +80,7 @@ fn csv_row(result: &HostResult) -> [String; 8] {
     };
     [
         result.ip.to_string(),
-        result.is_alive().to_string(),
+        alive_cell(result).to_string(),
         rtt_ms,
         hostname,
         open_ports,
@@ -95,7 +98,7 @@ fn export_json(results: &[HostResult], out: &mut dyn Write) -> Result<()> {
 /// TXT: una riga per host, campi separati da doppi spazi, ad esempio
 /// `192.168.1.5  alive  3ms  host.local  22,80  aa:bb:cc:dd:ee:ff  Vendor`.
 /// In coda alla riga vengono aggiunti MAC e vendor quando disponibili.
-/// Gli host morti producono `ip  dead`.
+/// Gli host morti producono `ip  dead`, quelli con ping in errore `ip  errore`.
 fn export_txt(results: &[HostResult], out: &mut dyn Write) -> Result<()> {
     for result in results {
         writeln!(out, "{}", txt_line(result))?;
@@ -106,7 +109,8 @@ fn export_txt(results: &[HostResult], out: &mut dyn Write) -> Result<()> {
 /// Costruisce la riga TXT di un host.
 fn txt_line(result: &HostResult) -> String {
     if !result.is_alive() {
-        return format!("{}  dead", result.ip);
+        let status = if ping_error(result) { "errore" } else { "dead" };
+        return format!("{}  {status}", result.ip);
     }
     let mut parts = vec![result.ip.to_string(), "alive".to_string()];
     if let Some(FetchValue::Alive { rtt_ms }) = result.values.get("ping") {
@@ -136,6 +140,22 @@ fn join_ports(ports: &[u16], separator: char) -> String {
         .map(u16::to_string)
         .collect::<Vec<_>>()
         .join(&separator.to_string())
+}
+
+/// True se il fetcher "ping" ha riportato un errore.
+fn ping_error(result: &HostResult) -> bool {
+    matches!(result.values.get("ping"), Some(FetchValue::Error(_)))
+}
+
+/// Valore della colonna "alive" nel CSV: "true" se il ping ha riportato
+/// Alive, "error" se il ping ha riportato un errore, "false" negli altri
+/// casi (ping Dead o assente).
+fn alive_cell(result: &HostResult) -> &'static str {
+    match result.values.get("ping") {
+        Some(FetchValue::Error(_)) => "error",
+        Some(FetchValue::Alive { .. }) => "true",
+        _ => "false",
+    }
 }
 
 /// Converte gli errori del crate csv in `CoreError::Serialize`.
@@ -203,6 +223,19 @@ mod tests {
         let mut buffer = Vec::new();
         export(results, format, &mut buffer).expect("export non deve fallire");
         String::from_utf8(buffer).expect("output valido in UTF-8")
+    }
+
+    /// Host con ping in errore (errore di risorse, es. troppi file aperti).
+    fn error_host(ip: [u8; 4]) -> HostResult {
+        let mut values = BTreeMap::new();
+        values.insert(
+            "ping".to_string(),
+            FetchValue::Error("troppi file aperti".to_string()),
+        );
+        HostResult {
+            ip: IpAddr::from(ip),
+            values,
+        }
     }
 
     #[test]
@@ -340,5 +373,22 @@ mod tests {
             txt,
             "192.168.1.5  alive  3ms  80  aa:bb:cc:dd:ee:ff  Apple Inc.\n"
         );
+    }
+
+    #[test]
+    fn csv_host_con_ping_error_alive_vale_error() {
+        let results = vec![error_host([192, 168, 1, 5])];
+        let csv = export_to_string(&results, ExportFormat::Csv);
+        assert_eq!(
+            csv,
+            "ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n192.168.1.5,error,,,,,,\n"
+        );
+    }
+
+    #[test]
+    fn txt_host_con_ping_error_stato_errore() {
+        let results = vec![error_host([192, 168, 1, 5])];
+        let txt = export_to_string(&results, ExportFormat::Txt);
+        assert_eq!(txt, "192.168.1.5  errore\n");
     }
 }

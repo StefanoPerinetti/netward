@@ -42,9 +42,16 @@ pub fn format_rows(results: &[HostResult], show_dead: bool) -> Vec<Vec<String>> 
 }
 
 /// Una riga per host: IP, Stato, RTT (ms), Hostname, Porte aperte, MAC,
-/// Vendor, Banner.
+/// Vendor, Banner. Lo stato e "vivo", "morto" oppure "errore" (ping in
+/// errore di risorse).
 fn row_for(result: &HostResult) -> Vec<String> {
-    let stato = if result.is_alive() { "vivo" } else { "morto" };
+    let stato = if result.is_alive() {
+        "vivo"
+    } else if ping_error(result) {
+        "errore"
+    } else {
+        "morto"
+    };
     vec![
         result.ip.to_string(),
         stato.to_string(),
@@ -55,6 +62,11 @@ fn row_for(result: &HostResult) -> Vec<String> {
         vendor_cell(result),
         banner_cell(result),
     ]
+}
+
+/// True se il fetcher "ping" ha riportato un errore.
+fn ping_error(result: &HostResult) -> bool {
+    matches!(result.values.get("ping"), Some(FetchValue::Error(_)))
 }
 
 /// RTT in millisecondi; "-" se il ping non ha riportato Alive.
@@ -175,6 +187,8 @@ pub fn drop_empty_optional_columns(
 }
 
 /// Stampa su stderr il riepilogo finale: "N host vivi su M scansionati in X.Xs".
+/// Se almeno un host ha un valore in errore, la segue la riga di riepilogo
+/// degli host non verificati (vedi `error_summary_line`).
 pub fn print_summary(results: &[HostResult], elapsed: Duration) {
     let alive = results.iter().filter(|result| result.is_alive()).count();
     let total = results.len();
@@ -182,6 +196,48 @@ pub fn print_summary(results: &[HostResult], elapsed: Duration) {
         "{alive} host vivi su {total} scansionati in {:.1}s",
         elapsed.as_secs_f64()
     );
+    if let Some(line) = error_summary_line(results) {
+        eprintln!("{line}");
+    }
+}
+
+/// Conta gli host in cui almeno un valore e `FetchValue::Error`. E una
+/// funzione pura: non modifica i risultati e non dipende da I/O.
+pub fn error_count(results: &[HostResult]) -> usize {
+    results
+        .iter()
+        .filter(|result| {
+            result
+                .values
+                .values()
+                .any(|value| matches!(value, FetchValue::Error(_)))
+        })
+        .count()
+}
+
+/// Riga di riepilogo per gli host con errori di risorse; `None` se nessun
+/// host e in errore (il messaggio non viene mostrato).
+pub fn error_summary_line(results: &[HostResult]) -> Option<String> {
+    let count = error_count(results);
+    if count == 0 {
+        None
+    } else {
+        Some(format!(
+            "{count} host non verificati per errori di risorse (troppi file aperti?): abbassa --threads o alza ulimit -n."
+        ))
+    }
+}
+
+/// Avviso di concorrenza ridotta per il limite di file aperti; `None` se
+/// `effective` non e inferiore a `threads` (nessun avviso necessario).
+pub fn concurrency_warning(threads: usize, effective: usize, limit: u64) -> Option<String> {
+    if effective < threads {
+        Some(format!(
+            "Concorrenza ridotta da {threads} a {effective} per il limite di file aperti ({limit}): usa ulimit -n."
+        ))
+    } else {
+        None
+    }
 }
 
 /// Determina il formato di export da usare per il file di output.
@@ -472,6 +528,88 @@ mod tests {
         assert!(
             err.to_string().contains("impossibile creare"),
             "messaggio: {err}"
+        );
+    }
+
+    #[test]
+    fn error_count_con_zero_uno_e_tre_host() {
+        // Nessun host: nessun errore.
+        assert_eq!(error_count(&[]), 0);
+        // Un host con ping in errore: un errore.
+        let uno = vec![result(
+            [10, 0, 0, 1],
+            vec![("ping", FetchValue::Error("boom".to_string()))],
+        )];
+        assert_eq!(error_count(&uno), 1);
+        // Tre host: uno vivo, uno con ping in errore, uno morto ma con un
+        // altro valore in errore (basta un solo valore in errore per contare).
+        let tre = vec![
+            result(
+                [10, 0, 0, 1],
+                vec![("ping", FetchValue::Alive { rtt_ms: 1 })],
+            ),
+            result(
+                [10, 0, 0, 2],
+                vec![("ping", FetchValue::Error("boom".to_string()))],
+            ),
+            result(
+                [10, 0, 0, 3],
+                vec![
+                    ("ping", FetchValue::Dead),
+                    ("vendor", FetchValue::Error("boom".to_string())),
+                ],
+            ),
+        ];
+        assert_eq!(error_count(&tre), 2);
+    }
+
+    #[test]
+    fn host_con_ping_error_mostra_stato_errore() {
+        let results = vec![result(
+            [10, 0, 0, 1],
+            vec![("ping", FetchValue::Error("boom".to_string()))],
+        )];
+        // Nascosto di default, come i morti.
+        assert!(format_rows(&results, false).is_empty());
+        // Visibile con show_dead, stato "errore".
+        let rows = format_rows(&results, true);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][1], "errore");
+    }
+
+    #[test]
+    fn error_summary_line_assente_senza_errori() {
+        let results = vec![result(
+            [10, 0, 0, 1],
+            vec![("ping", FetchValue::Alive { rtt_ms: 1 })],
+        )];
+        assert!(error_summary_line(&results).is_none());
+    }
+
+    #[test]
+    fn error_summary_line_presente_con_errori() {
+        let results = vec![result(
+            [10, 0, 0, 1],
+            vec![("ping", FetchValue::Error("boom".to_string()))],
+        )];
+        let line = error_summary_line(&results).expect("riepilogo atteso");
+        assert!(line.contains("1 host non verificati"), "riga: {line}");
+        assert!(line.contains("ulimit -n"), "riga: {line}");
+    }
+
+    #[test]
+    fn concurrency_warning_nessuno_se_effective_non_minore() {
+        // Nessun messaggio se effective == threads (e nemmeno se maggiore).
+        assert!(concurrency_warning(200, 200, 10240).is_none());
+        assert!(concurrency_warning(200, 300, 10240).is_none());
+    }
+
+    #[test]
+    fn concurrency_warning_messaggio_se_effective_minore() {
+        let msg = concurrency_warning(200, 27, 256).expect("avviso atteso");
+        assert_eq!(
+            msg,
+            "Concorrenza ridotta da 200 a 27 per il limite di file aperti (256): usa ulimit -n."
         );
     }
 }

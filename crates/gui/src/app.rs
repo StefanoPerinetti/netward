@@ -4,13 +4,15 @@
 
 use crate::settings::{self, Settings};
 use crate::state::{
-    build_target_string, cell_text, AppState, Column, Preferences, ScanPhase, SortDir, ALL_COLUMNS,
+    build_target_string, cell_text, concurrency_warning, AppState, Column, Preferences, ScanPhase,
+    SortDir, ALL_COLUMNS,
 };
 use crate::worker::Worker;
 use eframe::egui;
 use egui_extras::{Column as TableColumn, TableBuilder};
 use rustscan_core::{
     export::{export, ExportFormat},
+    limits,
     result::HostResult,
     target::parse_targets,
 };
@@ -310,8 +312,19 @@ impl App {
                 "Runtime non disponibile: riavvia l'applicazione.".to_string();
             return;
         };
+        // Avviso di concorrenza ridotta per il limite di file aperti: il
+        // tracing::warn! del core non e visibile (manca un subscriber), quindi
+        // lo si mostra nella barra di stato. Si calcola prima di avviare
+        // (config viene mosso in worker.start) e si imposta dopo begin_scan,
+        // che svuota status_message.
+        let limit = limits::current_fd_limit().unwrap_or(256);
+        let effective = limits::safe_concurrency(config.max_concurrency, limit, config.ports.len());
+        let warning = concurrency_warning(config.max_concurrency, effective);
         worker.start(targets, config, ctx.clone());
         self.state.begin_scan();
+        if let Some(msg) = warning {
+            self.state.status_message = msg;
+        }
     }
 
     /// Richiede l'interruzione: il worker cancella il token e lo stato

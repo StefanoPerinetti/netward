@@ -4,7 +4,7 @@ use crate::ports_arg::parse_ports;
 use anyhow::bail;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use rustscan_core::{
-    config::ScanConfig, fetchers::default_fetchers, result::ScanEvent, scanner::start_scan,
+    config::ScanConfig, fetchers::default_fetchers, limits, result::ScanEvent, scanner::start_scan,
     target::parse_targets,
 };
 use std::net::IpAddr;
@@ -30,6 +30,17 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
     };
     // default_fetchers garantisce che il ping sia sempre il primo (vedi SPEC).
     let fetchers = default_fetchers();
+
+    // Avviso di concorrenza ridotta per il limite di file aperti: il
+    // tracing::warn! del core non e visibile (manca un subscriber), quindi
+    // lo si riporta su stderr (soppresso con --quiet).
+    let limit = limits::current_fd_limit().unwrap_or(256);
+    let effective = limits::safe_concurrency(config.max_concurrency, limit, config.ports.len());
+    if let Some(msg) = output::concurrency_warning(config.max_concurrency, effective, limit) {
+        if !args.quiet {
+            eprintln!("{msg}");
+        }
+    }
 
     let total = targets.len();
     let mut handle = start_scan(targets, config, fetchers);
