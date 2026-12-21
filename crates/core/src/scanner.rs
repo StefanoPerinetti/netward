@@ -95,9 +95,9 @@ async fn run_scan(
 
 /// Elabora un singolo host: emette HostStarted, esegue i fetcher in ordine
 /// e raccoglie i valori in HostResult (chiave = name()). Se il primo
-/// fetcher (ping) riporta Dead e skip_dead_hosts e true, i fetcher
-/// successivi sono saltati. Emette HostDone e Progress; alla cancellazione
-/// esce senza emetterli.
+/// fetcher (ping) riporta Dead o Error e skip_dead_hosts e true, i fetcher
+/// successivi sono saltati (il valore del ping resta comunque nel risultato).
+/// Emette HostDone e Progress; alla cancellazione esce senza emetterli.
 #[allow(clippy::too_many_arguments)]
 async fn scan_host(
     ip: IpAddr,
@@ -116,9 +116,11 @@ async fn scan_host(
     let mut values = BTreeMap::new();
     if let Some((first, rest)) = fetchers.split_first() {
         let ping = run_fetcher(first.as_ref(), ip, &ctx).await;
-        let dead = matches!(ping, FetchValue::Dead);
+        // Un ping Dead o in errore (es. risorse esaurite) non passa agli
+        // altri fetcher: evita risultati sbagliati da errori di sistema.
+        let skip_rest = matches!(ping, FetchValue::Dead | FetchValue::Error(_));
         values.insert(first.name().to_string(), ping);
-        if !(dead && ctx.config.skip_dead_hosts) {
+        if !(skip_rest && ctx.config.skip_dead_hosts) {
             for fetcher in rest {
                 let value = run_fetcher(fetcher.as_ref(), ip, &ctx).await;
                 values.insert(fetcher.name().to_string(), value);
@@ -305,8 +307,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ping_in_errore_non_invoca_fetcher_successivi() {
+        let ping = FakeFetcher::new(
+            "ping",
+            1,
+            FetchValue::Error("troppi file aperti".to_string()),
+        );
+        let ports = FakeFetcher::new("ports", 1, FetchValue::OpenPorts(vec![22]));
+        let ports_calls = ports.calls.clone();
+        let handle = start_scan(ips(3), config(4, true), vec![ping.clone(), ports.clone()]);
+        let events = collect(handle.events).await;
+        assert_eq!(ports_calls.load(Ordering::SeqCst), 0);
+        let results: Vec<&HostResult> = events
+            .iter()
+            .filter_map(|e| match e {
+                ScanEvent::HostDone(result) => Some(result),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 3);
+        for result in results {
+            // Il valore Error del ping resta nel risultato dell'host.
+            assert!(matches!(
+                result.values.get("ping"),
+                Some(FetchValue::Error(_))
+            ));
+            assert!(!result.values.contains_key("ports"));
+        }
+    }
+
+    #[tokio::test]
+    async fn ping_vivo_invoca_tutti_i_fetcher() {
+        let ping = FakeFetcher::new("ping", 1, FetchValue::Alive { rtt_ms: 1 });
+        let ports = FakeFetcher::new("ports", 1, FetchValue::OpenPorts(vec![22]));
+        let ports_calls = ports.calls.clone();
+        let handle = start_scan(ips(2), config(4, true), vec![ping, ports.clone()]);
+        let events = collect(handle.events).await;
+        assert_eq!(ports_calls.load(Ordering::SeqCst), 2);
+        let results: Vec<&HostResult> = events
+            .iter()
+            .filter_map(|e| match e {
+                ScanEvent::HostDone(result) => Some(result),
+                _ => None,
+            })
+            .collect();
+        for result in results {
+            assert!(matches!(
+                result.values.get("ping"),
+                Some(FetchValue::Alive { .. })
+            ));
+            assert_eq!(
+                result.values.get("ports"),
+                Some(&FetchValue::OpenPorts(vec![22]))
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn con_skip_dead_hosts_false_i_fetcher_vengono_eseguiti() {
         let ping = FakeFetcher::new("ping", 1, FetchValue::Dead);
+        let ports = FakeFetcher::new("ports", 1, FetchValue::OpenPorts(vec![]));
+        let ports_calls = ports.calls.clone();
+        let handle = start_scan(ips(2), config(4, false), vec![ping, ports.clone()]);
+        collect(handle.events).await;
+        assert_eq!(ports_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn con_skip_dead_hosts_false_anche_ping_in_errore_esegue_i_fetcher() {
+        let ping = FakeFetcher::new("ping", 1, FetchValue::Error("errore".to_string()));
         let ports = FakeFetcher::new("ports", 1, FetchValue::OpenPorts(vec![]));
         let ports_calls = ports.calls.clone();
         let handle = start_scan(ips(2), config(4, false), vec![ping, ports.clone()]);
