@@ -5,6 +5,11 @@
 /// connessioni di rete (socket, file di log, ecc.).
 const RESERVED_FDS: u64 = 64;
 
+/// Tetto massimo fino al quale si prova ad alzare il limite soft dei file
+/// descriptor. Su macOS il limite hard puo risultare illimitato ma il valore
+/// accettato dal sistema e minore (vedi `kern.maxfilesperproc`).
+const FD_LIMIT_CEILING: u64 = 10240;
+
 /// True se l'errore indica file descriptor esauriti: EMFILE (24, troppi file
 /// per il processo) o ENFILE (23, troppi file nel sistema).
 pub fn is_fd_exhausted(e: &std::io::Error) -> bool {
@@ -22,6 +27,25 @@ pub fn is_resource_exhausted(e: &std::io::Error) -> bool {
         Some(55) if cfg!(target_os = "macos") => true,
         Some(105) if cfg!(target_os = "linux") => true,
         _ => false,
+    }
+}
+
+/// Limite soft attuale di file descriptor del processo (RLIMIT_NOFILE).
+/// `None` se il valore non e determinabile (piattaforma non supportata o
+/// syscall fallita). Non va mai in panic.
+pub fn current_fd_limit() -> Option<u64> {
+    rlimit::Resource::NOFILE.get_soft().ok()
+}
+
+/// Prova ad alzare il limite soft dei file descriptor fino al massimo
+/// consentito, con tetto di [`FD_LIMIT_CEILING`]. Ritorna il limite soft
+/// risultante, `None` solo se non determinabile. Un fallimento non e un
+/// errore fatale: in tal caso si ritenta la sola lettura del limite
+/// attuale. Non va mai in panic.
+pub fn raise_fd_limit() -> Option<u64> {
+    match rlimit::increase_nofile_limit(FD_LIMIT_CEILING) {
+        Ok(limit) => Some(limit),
+        Err(_) => current_fd_limit(),
     }
 }
 
@@ -87,6 +111,19 @@ mod tests {
             ErrorKind::TimedOut,
             "timeout"
         )));
+    }
+
+    #[test]
+    fn raise_fd_limit_non_decresce_il_limite() {
+        let before = current_fd_limit();
+        let raised = raise_fd_limit();
+        // Il limite risultante non puo essere inferiore a quello precedente.
+        if let (Some(before), Some(raised)) = (before, raised) {
+            assert!(raised >= before, "limite decresciuto: {before} -> {raised}");
+            let after = current_fd_limit();
+            assert!(after.is_some(), "il limite deve restare leggibile");
+            assert!(after.unwrap() >= before, "current_fd_limit non decresce");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use crate::{
     config::ScanConfig,
     fetcher::{Fetcher, ScanContext},
+    limits,
     result::{FetchValue, HostResult, ScanEvent},
 };
 use std::{
@@ -38,7 +39,20 @@ pub fn start_scan(
 ) -> ScanHandle {
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
     let cancel = CancellationToken::new();
-    let semaphore = Arc::new(Semaphore::new(config.max_concurrency.max(1)));
+    // La concorrenza e limitata anche dal numero di file descriptor
+    // disponibili: sotto il limite richiesto si riduce per evitare errori
+    // di sistema (file aperti) che darebbero risultati sbagliati.
+    let limit = limits::current_fd_limit().unwrap_or(256);
+    let effective = limits::safe_concurrency(config.max_concurrency, limit, config.ports.len());
+    if effective < config.max_concurrency {
+        tracing::warn!(
+            "concorrenza ridotta da {} a {} per il limite di file aperti ({})",
+            config.max_concurrency,
+            effective,
+            limit
+        );
+    }
+    let semaphore = Arc::new(Semaphore::new(effective));
     tokio::spawn(run_scan(
         targets,
         config,
@@ -265,6 +279,25 @@ mod tests {
         let max_seen = max_seen.load(Ordering::SeqCst);
         assert!(max_seen >= 1, "almeno un fetch deve essere partito");
         assert!(max_seen <= 2, "concorrenza massima superata: {max_seen}");
+    }
+
+    #[tokio::test]
+    async fn concorrenza_osservata_non_supera_safe_concurrency() {
+        // Stesso limite usato da start_scan: la concorrenza massima osservata
+        // non deve superare safe_concurrency calcolato con quel limite.
+        let limit = limits::current_fd_limit().unwrap_or(256);
+        let cfg = config(200, true);
+        let expected = limits::safe_concurrency(cfg.max_concurrency, limit, cfg.ports.len());
+        let ping = FakeFetcher::new("ping", 20, FetchValue::Alive { rtt_ms: 1 });
+        let max_seen = ping.max_active.clone();
+        let handle = start_scan(ips(50), cfg, vec![ping]);
+        collect(handle.events).await;
+        let max_seen = max_seen.load(Ordering::SeqCst);
+        assert!(max_seen >= 1, "almeno un fetch deve essere partito");
+        assert!(
+            max_seen <= expected,
+            "concorrenza massima {max_seen} supera il limite atteso {expected}"
+        );
     }
 
     #[tokio::test]

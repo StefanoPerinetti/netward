@@ -110,12 +110,14 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [x] T5.1a `limits.rs`: riconoscere l'errore "troppi file aperti", ritentare e
       riportarlo come errore (non come porta chiusa o host morto);
       funzione pura `safe_concurrency`
-- [ ] T5.1a-fix Con ping Dead o Error gli altri fetcher non partono (visto con
+- [x] T5.1a-fix Con ping Dead o Error gli altri fetcher non partono (visto con
       `ulimit -n 80`: 185 host su 256 avevano ping e ports in errore insieme)
-- [ ] T5.1b Alzare il limite di file aperti all'avvio (CLI e GUI) e ridurre
+- [x] T5.1b Alzare il limite di file aperti all'avvio (CLI e GUI) e ridurre
       automaticamente la concorrenza in `start_scan` (richiede la dipendenza
       `rlimit`, aggiunta dall'utente)
 - [ ] T5.1c Segnalare in CLI e GUI gli host con errori di risorse
+      (include: CSV `alive = error` e avviso visibile di concorrenza ridotta,
+      il `tracing::warn!` del core non si vede perche manca un subscriber)
       (stato "errore", riepilogo finale)
 - [ ] T5.2 Cache ARP condivisa tra `MacFetcher` e `VendorFetcher`
       (una sola lettura per scansione)
