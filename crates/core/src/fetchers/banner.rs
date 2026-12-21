@@ -2,9 +2,12 @@
 //!
 //! Per ogni porta configurata (esclusa la 443) il fetcher si connette via
 //! TCP: sulle porte HTTP note invia una richiesta `HEAD / HTTP/1.0` e
-//! interpreta la risposta; sulle altre attende fino al timeout che il
-//! servizio parli per primo (SSH, FTP, SMTP). I dati grezzi dalla rete sono
-//! non fidati: lunghezza limitata, prima riga, senza caratteri di controllo.
+//! interpreta la risposta; sulle altre attende che il servizio parli per
+//! primo (SSH, FTP, SMTP). La lettura termina appena i dati utili sono
+//! completi (fine degli header HTTP o prima riga), alla scadenza del timeout
+//! o alla EOF: un server che non chiude la connessione non fa attendere piu
+//! del necessario. I dati grezzi dalla rete sono non fidati: lunghezza
+//! limitata, prima riga, senza caratteri di controllo.
 //! Il fetcher non va mai in panic: senza banner ritorna `NotAvailable`.
 
 use crate::{
@@ -139,21 +142,45 @@ fn http_request(ip: IpAddr) -> String {
     )
 }
 
-/// Legge fino a `limit` byte dal stream, fino a EOF, errore o timeout.
-/// Alla scadenza del timeout restituisce i byte gia ricevuti (i servizi che
-/// inviano il banner e poi tengono la connessione aperta, come SMTP, non
-/// devono perdere il dato attendendo la chiusura). `None` se non e arrivato
-/// nulla o se il token e cancellato.
+/// Modo di lettura: dove puo terminare la lettura limitata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadMode {
+    /// Risposta HTTP: termina alla fine degli header (CRLF CRLF) o al limite.
+    HttpHeaders,
+    /// Banner passivo: termina alla prima riga (LF) o al limite.
+    FirstLine,
+}
+
+/// True quando la lettura puo terminare: per `HttpHeaders` quando il buffer
+/// contiene la sequenza CRLF CRLF (fine header) o ha raggiunto il limite di
+/// 2 KB; per `FirstLine` quando contiene un LF o ha raggiunto il limite di
+/// 512 byte. Funzione pura, senza I/O.
+fn read_is_complete(buf: &[u8], mode: ReadMode) -> bool {
+    match mode {
+        ReadMode::HttpHeaders => {
+            buf.len() >= HTTP_READ_LIMIT || buf.windows(4).any(|w| w == b"\r\n\r\n")
+        }
+        ReadMode::FirstLine => buf.len() >= BANNER_READ_LIMIT || buf.contains(&b'\n'),
+    }
+}
+
+/// Legge fino a `limit` byte dal stream, terminando appena `read_is_complete`
+/// e true, alla EOF, a un errore o alla scadenza del timeout. Alla scadenza
+/// del timeout restituisce i byte gia ricevuti (i servizi che inviano il
+/// banner e poi tengono la connessione aperta, come SMTP, non devono perdere
+/// il dato attendendo la chiusura). `None` se non e arrivato nulla o se il
+/// token e cancellato.
 async fn read_limited(
     stream: &mut TcpStream,
     limit: usize,
+    mode: ReadMode,
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Option<Vec<u8>> {
     let mut buffer = vec![0u8; limit];
     let mut total = 0usize;
     let read_all = async {
-        while total < limit {
+        while total < limit && !read_is_complete(&buffer[..total], mode) {
             match stream.read(&mut buffer[total..]).await {
                 Ok(0) => break, // EOF
                 Ok(n) => total += n,
@@ -192,7 +219,14 @@ async fn http_banner(
     if write.is_err() {
         return None;
     }
-    let raw = read_limited(&mut stream, HTTP_READ_LIMIT, timeout, cancel).await?;
+    let raw = read_limited(
+        &mut stream,
+        HTTP_READ_LIMIT,
+        ReadMode::HttpHeaders,
+        timeout,
+        cancel,
+    )
+    .await?;
     let info = parse_http_response(&raw)?;
     let text = match &info.server {
         Some(server) => format!("{server} (HTTP {})", info.status),
@@ -209,7 +243,14 @@ async fn passive_banner(
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Option<String> {
-    let raw = read_limited(&mut stream, BANNER_READ_LIMIT, timeout, cancel).await?;
+    let raw = read_limited(
+        &mut stream,
+        BANNER_READ_LIMIT,
+        ReadMode::FirstLine,
+        timeout,
+        cancel,
+    )
+    .await?;
     let text = sanitize_banner(&raw, BANNER_MAX_CHARS);
     if text.is_empty() {
         None
@@ -386,7 +427,7 @@ mod tests {
     use crate::result::FetchValue;
     use std::net::IpAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio_util::sync::CancellationToken;
@@ -455,6 +496,42 @@ mod tests {
                 },
                 _ = cancel.cancelled() => break,
             }
+        }
+    }
+
+    /// Finto server HTTP che legge la richiesta, risponde con `Server: testd`
+    /// e tiene la connessione aperta per `hold` (si ferma alla cancellazione
+    /// del token): serve a verificare che la lettura termini alla fine degli
+    /// header senza attendere la chiusura.
+    async fn holding_http_server(listener: TcpListener, hold: Duration, cancel: CancellationToken) {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = [0u8; 1024];
+            let _ = stream.read(&mut buffer).await;
+            let response = "HTTP/1.1 200 OK\r\nServer: testd\r\nContent-Length: 0\r\n\r\n";
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.flush().await;
+            tokio::select! {
+                _ = tokio::time::sleep(hold) => {},
+                _ = cancel.cancelled() => {},
+            };
+        }
+    }
+
+    /// Finto server SSH che invia il banner e tiene la connessione aperta per
+    /// `hold` (si ferma alla cancellazione del token).
+    async fn holding_ssh_server(
+        listener: TcpListener,
+        banner: &'static str,
+        hold: Duration,
+        cancel: CancellationToken,
+    ) {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.write_all(banner.as_bytes()).await;
+            let _ = stream.flush().await;
+            tokio::select! {
+                _ = tokio::time::sleep(hold) => {},
+                _ = cancel.cancelled() => {},
+            };
         }
     }
 
@@ -587,6 +664,56 @@ mod tests {
         assert!(request.ends_with("\r\n\r\n"));
     }
 
+    // ---- read_is_complete ----
+
+    #[test]
+    fn read_is_complete_http_headers_parziale_completo_limite() {
+        // Parziale: header senza la sequenza CRLF CRLF.
+        assert!(!read_is_complete(
+            b"HTTP/1.1 200 OK\r\nServer: x\r\n",
+            ReadMode::HttpHeaders
+        ));
+        // Completa: fine degli header (CRLF CRLF).
+        assert!(read_is_complete(
+            b"HTTP/1.1 200 OK\r\n\r\n",
+            ReadMode::HttpHeaders
+        ));
+        // Limite raggiunto: 2048 byte senza CRLF CRLF.
+        assert!(read_is_complete(
+            &[b'a'; HTTP_READ_LIMIT],
+            ReadMode::HttpHeaders
+        ));
+        // Un byte sotto il limite e senza CRLF CRLF: non completa.
+        assert!(!read_is_complete(
+            &[b'a'; HTTP_READ_LIMIT - 1],
+            ReadMode::HttpHeaders
+        ));
+    }
+
+    #[test]
+    fn read_is_complete_first_line_parziale_completo_limite() {
+        // Parziale: nessuna riga conclusa.
+        assert!(!read_is_complete(
+            b"SSH-2.0-OpenSSH_9.6",
+            ReadMode::FirstLine
+        ));
+        // Completa: primo LF trovato.
+        assert!(read_is_complete(
+            b"SSH-2.0-OpenSSH_9.6\r\n",
+            ReadMode::FirstLine
+        ));
+        // Limite raggiunto: 512 byte senza LF.
+        assert!(read_is_complete(
+            &[b'a'; BANNER_READ_LIMIT],
+            ReadMode::FirstLine
+        ));
+        // Un byte sotto il limite e senza LF: non completa.
+        assert!(!read_is_complete(
+            &[b'a'; BANNER_READ_LIMIT - 1],
+            ReadMode::FirstLine
+        ));
+    }
+
     // ---- BannerFetcher (integrazione con TcpListener effimeri) ----
 
     #[tokio::test]
@@ -621,6 +748,66 @@ mod tests {
         let (p, text) = result.expect("banner HTTP atteso");
         assert_eq!(p, port);
         assert_eq!(text, "testd (HTTP 200)");
+        server.await.expect("task del server finto");
+    }
+
+    #[tokio::test]
+    async fn http_banner_non_aspetta_il_timeout_se_gl_header_sono_completi() {
+        // Il server tiene la connessione aperta 5 s: la lettura deve
+        // terminare alla fine degli header, ben prima del timeout di 1000 ms.
+        let (listener, port) = open_listener().await;
+        let server_cancel = CancellationToken::new();
+        let server = tokio::spawn(holding_http_server(
+            listener,
+            Duration::from_secs(5),
+            server_cancel.clone(),
+        ));
+        let stream = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect al server finto");
+        let start = Instant::now();
+        let result = http_banner(
+            ipv4([127, 0, 0, 1]),
+            port,
+            stream,
+            Duration::from_millis(1000),
+            &CancellationToken::new(),
+        )
+        .await;
+        let elapsed = start.elapsed();
+        server_cancel.cancel();
+        let (p, text) = result.expect("banner HTTP atteso");
+        assert_eq!(p, port);
+        assert_eq!(text, "testd (HTTP 200)");
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "lettura troppo lenta: {elapsed:?} (atteso < 500 ms)"
+        );
+        server.await.expect("task del server finto");
+    }
+
+    #[tokio::test]
+    async fn fetch_passivo_non_aspetta_il_timeout_se_la_riga_e_completa() {
+        // Il server SSH tiene la connessione aperta 5 s: fetch deve
+        // terminare alla prima riga, ben prima del timeout di 1000 ms.
+        let (listener, port) = open_listener().await;
+        let server_cancel = CancellationToken::new();
+        let server = tokio::spawn(holding_ssh_server(
+            listener,
+            "SSH-2.0-Test\r\n",
+            Duration::from_secs(5),
+            server_cancel.clone(),
+        ));
+        let ctx = context(1000, vec![port]);
+        let start = Instant::now();
+        let value = BannerFetcher::new().fetch(ipv4([127, 0, 0, 1]), &ctx).await;
+        let elapsed = start.elapsed();
+        server_cancel.cancel();
+        assert_eq!(value, FetchValue::Text(format!("{port}: SSH-2.0-Test")));
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "fetch troppo lento: {elapsed:?} (atteso < 500 ms)"
+        );
         server.await.expect("task del server finto");
     }
 
