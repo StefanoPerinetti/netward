@@ -119,15 +119,20 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       (include: CSV `alive = error` e avviso visibile di concorrenza ridotta,
       il `tracing::warn!` del core non si vede perche manca un subscriber)
       (stato "errore", riepilogo finale)
-- [ ] T5.1c-fix GUI: il riepilogo degli host non verificati non deve sparire quando
+- [x] T5.1c-fix GUI: il riepilogo degli host non verificati non deve sparire quando
       c'e gia l'avviso di concorrenza ridotta (oggi `status_message` ne ospita uno solo)
 - [ ] T5.2 (priorita bassa: su macOS 27 il MAC non e disponibile e non si
       puo verificare sulla LAN) Cache ARP condivisa tra `MacFetcher` e `VendorFetcher`
       (una sola lettura per scansione)
 - [ ] T5.2b Evitare le attese doppie: su una porta filtrata `PortsFetcher` e
       `BannerFetcher` aspettano ciascuno un timeout (visto: 2,0 s per un solo host
-      con timeout 1000 ms). Valutare di far sondare al banner solo le porte gia
-      risultate aperte, senza cambiare il trait `Fetcher`
+      con timeout 1000 ms). Soluzione: `PortCache` condivisa, creata in
+      `default_fetchers()`; il banner sonda solo le porte risultate aperte.
+      Il trait `Fetcher` non cambia
+- [ ] T5.2c (facoltativo, bassa priorita) Con un limite di file bloccato e basso la
+      concorrenza e calcolata sul caso peggiore (porte aperte) anche per gli host
+      morti, che usano un solo file: 260 s per una /24 con limite 20. Valutare due
+      soglie (fase ping piu larga, fase porte piu stretta)
 - [ ] T5.3 Spostare in `core` il parsing delle porte, oggi duplicato in `cli` e `gui`
 - [ ] T5.4 Prove di carico su una /16: tempo, memoria, GUI con 65.536 righe;
       correzione dei colli di bottiglia trovati
