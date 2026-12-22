@@ -3,6 +3,7 @@ pub mod export;
 pub mod fetcher;
 pub mod fetchers;
 pub mod limits;
+pub mod ports_spec;
 pub mod result;
 pub mod scanner;
 pub mod target;

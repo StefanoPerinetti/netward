@@ -1,9 +1,9 @@
 use rustscan_core::{
     config::ScanConfig,
+    ports_spec,
     result::{FetchValue, HostResult, ScanEvent},
 };
 use std::cmp::Ordering;
-use std::collections::HashSet;
 use std::net::IpAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +100,7 @@ impl Preferences {
                 self.threads
             ));
         }
-        let ports = parse_ports(&self.ports_text)?;
+        let ports = ports_spec::parse_ports(&self.ports_text).map_err(|e| e.to_string())?;
         if ports.is_empty() {
             return Err("L'elenco delle porte non puo essere vuoto.".to_string());
         }
@@ -123,55 +123,6 @@ impl Default for Preferences {
             ports_text: "22,80,443".to_string(),
         }
     }
-}
-
-/// Converte una stringa in numero di porta valido (1-65535).
-fn parse_port_num(s: &str) -> Result<u16, String> {
-    let n: u32 = s
-        .parse()
-        .map_err(|_| format!("\"{s}\" non e un numero di porta valido."))?;
-    if n == 0 || n > 65535 {
-        return Err(format!(
-            "Porta {n} fuori intervallo: deve essere tra 1 e 65535."
-        ));
-    }
-    Ok(n as u16)
-}
-
-/// Parser locale delle porte: voci separate da virgola, ciascuna singola
-/// (es. "80") o intervallo (es. "8000-8010"); porte 1-65535, senza duplicati.
-fn parse_ports(text: &str) -> Result<Vec<u16>, String> {
-    let mut ports: Vec<u16> = Vec::new();
-    let mut seen = HashSet::new();
-    for item in text.split(',') {
-        let item = item.trim();
-        if item.is_empty() {
-            return Err("Voce porte vuota: usa un elenco tipo \"22,80,8000-8010\".".to_string());
-        }
-        let (start, end) = match item.split_once('-') {
-            Some((s, e)) => {
-                let s = parse_port_num(s.trim())?;
-                let e = parse_port_num(e.trim())?;
-                if s > e {
-                    return Err(format!(
-                        "Intervallo non valido: \"{item}\" (inizio maggiore della fine)."
-                    ));
-                }
-                (s, e)
-            }
-            None => {
-                let p = parse_port_num(item)?;
-                (p, p)
-            }
-        };
-        for p in start..=end {
-            if !seen.insert(p) {
-                return Err(format!("Porta {p} duplicata nell'elenco."));
-            }
-            ports.push(p);
-        }
-    }
-    Ok(ports)
 }
 
 pub struct AppState {
@@ -702,6 +653,22 @@ mod tests {
         assert_eq!(cfg.max_concurrency, 50);
         assert_eq!(cfg.ports, vec![22, 80, 8000, 8001, 8002]);
         assert!(cfg.skip_dead_hosts);
+        // Porte duplicate: non sono piu un errore, il core le deduplica.
+        let p = Preferences {
+            timeout_ms: 500,
+            threads: 50,
+            ports_text: "22,22".into(),
+        };
+        assert_eq!(p.to_config().unwrap().ports, vec![22]);
+        let p = Preferences {
+            timeout_ms: 500,
+            threads: 50,
+            ports_text: "8000-8010,8001".into(),
+        };
+        assert_eq!(
+            p.to_config().unwrap().ports,
+            (8000..=8010).collect::<Vec<u16>>()
+        );
     }
 
     #[test]
@@ -720,16 +687,7 @@ mod tests {
         let mut p = base.clone();
         p.threads = 5001;
         assert!(p.to_config().is_err());
-        for bad in [
-            "0",
-            "65536",
-            "22,22",
-            "abc",
-            "80-22",
-            "",
-            "22,",
-            "8000-8010,8001",
-        ] {
+        for bad in ["0", "65536", "abc", "80-22", "", "22,"] {
             let mut p = base.clone();
             p.ports_text = bad.into();
             assert!(p.to_config().is_err(), "atteso errore per {bad:?}");
