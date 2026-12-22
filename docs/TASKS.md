@@ -136,10 +136,10 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       concorrenza e calcolata sul caso peggiore (porte aperte) anche per gli host
       morti, che usano un solo file: 260 s per una /24 con limite 20. Valutare due
       soglie (fase ping piu larga, fase porte piu stretta)
-- [ ] T5.3 Spostare in `core` il parsing delle porte, oggi duplicato in `cli` e `gui`
+- [x] T5.3 Spostare in `core` il parsing delle porte, oggi duplicato in `cli` e `gui`
 - [ ] T5.4 Prove di carico su una /16: tempo, memoria, GUI con 65.536 righe;
       correzione dei colli di bottiglia trovati
-- [ ] T5.4b Gli indirizzi di rete e di broadcast (`.0` e `.255` in una /24) non
+- [x] T5.4b Gli indirizzi di rete e di broadcast (`.0` e `.255` in una /24) non
       sono host: `parse_targets` li salta per i CIDR piu piccoli di /31 (come
       `ipnet::hosts()`); test e riga in `SPEC.md`
 - [ ] T5.4c README: il rilevamento si basa sul ping (ICMP o TCP): su Wi-Fi molti
