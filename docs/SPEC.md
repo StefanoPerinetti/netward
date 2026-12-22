@@ -8,7 +8,8 @@ Scanner di rete in Rust, in stile Angry IP Scanner. Workspace con tre crate:
 - IP singolo: `10.0.0.5`
 - Range completo: `192.168.1.1-192.168.1.254`
 - Range abbreviato: `192.168.1.1-254`
-- CIDR: `10.0.0.0/24`
+- CIDR: `10.0.0.0/24` (esclusi indirizzo di rete e broadcast per prefissi
+  minori di /31; per /31 e /32 tutti gli indirizzi sono host)
 - Elenchi: piu target separati da virgola, spazi o newline
 - File di testo con un target per riga (solo CLI, opzione `-f`)
 - Solo IPv4. Righe vuote e commenti (`#`) ignorati.

@@ -1,5 +1,6 @@
 use crate::{CoreError, Result};
 use ipnet::Ipv4Net;
+use std::iter::DoubleEndedIterator;
 use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 
@@ -9,8 +10,10 @@ pub const MAX_TARGETS: usize = 1_048_576;
 /// Interpreta una stringa di target (range, CIDR, IP singoli, separati
 /// da virgola, spazi o newline) e restituisce gli IP in ordine crescente,
 /// senza duplicati. Righe vuote e commenti ('#') vengono ignorati.
-/// Supporta solo IPv4. Restituisce TooManyTargets se il numero totale
-/// di indirizzi supera MAX_TARGETS (il controllo avviene prima di allocare).
+/// Supporta solo IPv4. Per i CIDR con prefisso minore di /31 la rete e il
+/// broadcast sono esclusi (per /31 e /32 tutti gli indirizzi sono host).
+/// Restituisce TooManyTargets se il numero totale di indirizzi supera
+/// MAX_TARGETS (il controllo avviene prima di allocare).
 pub fn parse_targets(input: &str) -> Result<Vec<IpAddr>> {
     let ranges = tokenize(input)
         .iter()
@@ -93,11 +96,27 @@ fn parse_range_end(start_ip: Ipv4Addr, end: &str) -> Result<Ipv4Addr> {
 }
 
 /// Parsa un CIDR in notazione IPv4 (es. 10.0.0.0/24) e restituisce
-/// l'intervallo chiuso [network, broadcast].
+/// l'intervallo chiuso [primo, ultimo] degli host. Per prefissi minori
+/// di /31 la rete e il broadcast sono esclusi (come `Ipv4Net::hosts()`);
+/// per /31 e /32 tutti gli indirizzi sono considerati host.
 fn parse_cidr(token: &str) -> Result<(u32, u32)> {
     let net =
         Ipv4Net::from_str(token).map_err(|e| CoreError::InvalidTarget(format!("{token}: {e}")))?;
-    Ok((u32::from(net.network()), u32::from(net.broadcast())))
+    // hosts() esclude rete e broadcast solo per prefisso < 31; primo e
+    // ultimo si leggono da due copie indipendenti dell'iteratore (e un
+    // intervallo, quindi next/next_back sono O(1) e non iterano tutto).
+    let hosts = net.hosts();
+    let start = {
+        let mut first = hosts;
+        first.next()
+    }
+    .ok_or_else(|| CoreError::InvalidTarget(format!("{token}: intervallo vuoto")))?;
+    let end = {
+        let mut last = hosts;
+        last.next_back()
+    }
+    .ok_or_else(|| CoreError::InvalidTarget(format!("{token}: intervallo vuoto")))?;
+    Ok((u32::from(start), u32::from(end)))
 }
 
 #[cfg(test)]
@@ -148,12 +167,56 @@ mod tests {
 
     #[test]
     fn cidr() {
-        assert_eq!(parse_ok("10.0.0.0/30").len(), 4);
+        // /30: solo gli host (rete e broadcast esclusi per prefisso < 31).
+        assert_eq!(parse_ok("10.0.0.0/30").len(), 2);
         assert_eq!(parse_ok("10.0.0.7/32"), vec![ip([10, 0, 0, 7])]);
+        // /31: entrambi gli indirizzi sono host.
         assert_eq!(
             parse_ok("10.0.0.0/31"),
             vec![ip([10, 0, 0, 0]), ip([10, 0, 0, 1])]
         );
+    }
+
+    #[test]
+    fn cidr_24_solo_host() {
+        // /24: 254 host, primo = rete + 1, ultimo = broadcast - 1.
+        let result = parse_ok("10.0.0.0/24");
+        assert_eq!(result.len(), 254);
+        assert_eq!(result.first(), Some(&ip([10, 0, 0, 1])));
+        assert_eq!(result.last(), Some(&ip([10, 0, 0, 254])));
+    }
+
+    #[test]
+    fn cidr_12_dentro_limite() {
+        // /12: 2^20 - 2 = 1.048.574 host, entro MAX_TARGETS.
+        let result = parse_ok("10.0.0.0/12");
+        assert_eq!(result.len(), 1_048_574);
+        assert_eq!(result.first(), Some(&ip([10, 0, 0, 1])));
+        assert_eq!(result.last(), Some(&ip([10, 15, 255, 254])));
+    }
+
+    #[test]
+    fn cidr_11_oltre_limite() {
+        // /11: 2^21 - 2 = 2.097.150 host, oltre MAX_TARGETS.
+        assert!(matches!(
+            parse_targets("10.0.0.0/11"),
+            Err(CoreError::TooManyTargets(_))
+        ));
+    }
+
+    #[test]
+    fn range_completo_invariato_dai_cidr() {
+        // I range espliciti non vengono toccati dalla regola sui CIDR.
+        assert_eq!(parse_ok("10.0.0.0-10.0.0.255").len(), 256);
+    }
+
+    #[test]
+    fn elenco_misto_cidr_e_ip_senza_duplicati() {
+        // 10.0.0.1 e gia dentro la /24: il risultato resta 254, ordinato.
+        let result = parse_ok("10.0.0.0/24,10.0.0.1");
+        assert_eq!(result.len(), 254);
+        assert_eq!(result.first(), Some(&ip([10, 0, 0, 1])));
+        assert_eq!(result.last(), Some(&ip([10, 0, 0, 254])));
     }
 
     #[test]
@@ -255,6 +318,25 @@ mod tests {
             prop_assert!(result.windows(2).all(|w| w[0] < w[1]));
             let expected: Vec<IpAddr> = (lo..=hi).map(|o| ip([p1, p2, p3, o])).collect();
             prop_assert_eq!(result, expected);
+        }
+
+        /// Per ogni prefisso da /16 a /30: il numero di indirizzi e
+        /// 2^(32-p) - 2 e non compaiono ne la rete ne il broadcast.
+        #[test]
+        fn proptest_cidr_solo_host(
+            p1 in 0u8..=255, p2 in 0u8..=255, p3 in 0u8..=255, p4 in 0u8..=255,
+            prefix in 16u8..=30,
+        ) {
+            let input = format!("{p1}.{p2}.{p3}.{p4}/{prefix}");
+            let net = Ipv4Net::from_str(&input).expect("CIDR valido");
+            let result = parse_targets(&input)?;
+            let expected_count = (1u32 << (32 - u32::from(prefix))) - 2;
+            prop_assert_eq!(result.len(), expected_count as usize);
+            let network = IpAddr::from(net.network());
+            let broadcast = IpAddr::from(net.broadcast());
+            prop_assert!(!result.contains(&network), "rete presente: {input}");
+            prop_assert!(!result.contains(&broadcast), "broadcast presente: {input}");
+            prop_assert!(result.windows(2).all(|w| w[0] < w[1]));
         }
     }
 }
