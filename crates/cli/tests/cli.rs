@@ -129,3 +129,62 @@ fn help_contiene_il_nome_del_binario() {
         .success()
         .stdout(predicate::str::contains("rustscan-ip"));
 }
+
+/// Percorso di output in una cartella inesistente: errore su una riga in
+/// italiano, exit code 1 e nessuna tabella su stdout, prima di qualunque
+/// scansione.
+#[test]
+fn output_in_cartella_inesistente_errore_prima_della_scansione() {
+    let dir = tempdir().expect("tempdir");
+    let out = dir.path().join("manca").join("out.csv");
+    let out_str = out.to_str().expect("percorso valido");
+    Command::cargo_bin("rustscan-ip")
+        .expect("binario compilato")
+        .args(["127.0.0.1", "-p", "22", "-o", out_str, "--quiet"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("errore"))
+        .stdout(predicate::str::is_empty());
+}
+
+/// Timeout pari a 0: errore su una riga e exit code 1 prima della scansione.
+#[test]
+fn timeout_zero_errore_prima_della_scansione() {
+    Command::cargo_bin("rustscan-ip")
+        .expect("binario compilato")
+        .args(["127.0.0.1", "-t", "0", "--quiet"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "il timeout deve essere almeno 1 ms",
+        ));
+}
+
+/// Ctrl-C durante una scansione lunga: il processo esce con codice 130 e
+/// il file di output e presente con almeno l'intestazione.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_esce_con_codice_130_e_salva_il_file() {
+    let dir = tempdir().expect("tempdir");
+    let out = dir.path().join("out.csv");
+    let out_str = out.to_str().expect("percorso valido");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustscan-ip"))
+        .args(["127.0.0.0/20", "-q", "-o", out_str])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn del binario");
+    // Si attende che la scansione sia in corso, poi si invia SIGINT.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let pid = child.id().to_string();
+    let _ = std::process::Command::new("kill")
+        .args(["-INT", &pid])
+        .status();
+    let status = child.wait().expect("wait del processo");
+    assert_eq!(status.code(), Some(130), "exit code atteso 130");
+    let content = std::fs::read_to_string(&out).expect("file di output creato");
+    assert!(
+        content.starts_with("ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"),
+        "intestazione CSV: {content}"
+    );
+}

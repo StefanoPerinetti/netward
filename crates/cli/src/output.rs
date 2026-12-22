@@ -4,6 +4,7 @@ use rustscan_core::{
     export::{export, ExportFormat},
     result::{FetchValue, HostResult},
 };
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -135,10 +136,20 @@ fn truncate(text: &str, max: usize) -> String {
     }
 }
 
+/// True se l'errore indica una pipe di stdout chiusa dal lettore (es.
+/// `comando | head`): in tal caso non si deve andare in panic ne stampare
+/// messaggi, si esce normalmente.
+pub fn is_broken_pipe(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::BrokenPipe
+}
+
 /// Stampa la tabella dei risultati su stdout. Le colonne opzionali (MAC,
 /// Vendor, Banner) vuote in tutte le righe non vengono mostrate, cosi su un
 /// Mac dove il MAC non e disponibile la tabella resta leggibile.
-pub fn print_table(results: &[HostResult], show_dead: bool) {
+/// Restituisce false se la scrittura fallisce perche la pipe di stdout e
+/// stata chiusa (BrokenPipe): in quel caso il chiamante deve uscire con
+/// codice 0 senza messaggi ne panic.
+pub fn print_table(results: &[HostResult], show_dead: bool) -> bool {
     let (headers, rows) = drop_empty_optional_columns(
         HEADERS.iter().map(|&header| header.to_string()).collect(),
         format_rows(results, show_dead),
@@ -148,7 +159,17 @@ pub fn print_table(results: &[HostResult], show_dead: bool) {
     for row in rows {
         table.add_row(row);
     }
-    println!("{table}");
+    let mut stdout = std::io::stdout().lock();
+    match writeln!(stdout, "{table}").and_then(|()| stdout.flush()) {
+        Ok(()) => true,
+        Err(e) if is_broken_pipe(&e) => false,
+        Err(e) => {
+            // Altro errore di scrittura: lo si riporta su stderr e la
+            // scansione continua normalmente.
+            eprintln!("errore scrivendo su stdout: {e}");
+            true
+        }
+    }
 }
 
 /// Rimuove da `headers` e `rows` le colonne opzionali (indice >= 5: MAC,
@@ -469,6 +490,17 @@ mod tests {
         ];
         print_table(&results, true);
         print_summary(&results, Duration::from_millis(1500));
+    }
+
+    /// is_broken_pipe riconosce solo il kind BrokenPipe.
+    #[test]
+    fn is_broken_pipe_riconosce_solo_broken_pipe() {
+        let broken = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        assert!(is_broken_pipe(&broken));
+        let other = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(!is_broken_pipe(&other));
+        let interrupted = std::io::Error::from(std::io::ErrorKind::Interrupted);
+        assert!(!is_broken_pipe(&interrupted));
     }
 
     #[test]

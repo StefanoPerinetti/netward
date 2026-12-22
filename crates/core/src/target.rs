@@ -58,41 +58,42 @@ fn parse_token(token: &str) -> Result<(u32, u32)> {
     if token.contains('/') {
         return parse_cidr(token);
     }
-    let ip =
-        Ipv4Addr::from_str(token).map_err(|e| CoreError::InvalidTarget(format!("{token}: {e}")))?;
+    let ip = Ipv4Addr::from_str(token).map_err(|_| {
+        CoreError::InvalidTarget(format!(
+            "{token}: non e un indirizzo IPv4 valido (e supportato solo IPv4)"
+        ))
+    })?;
     let value = u32::from(ip);
     Ok((value, value))
 }
 
 /// Parsa un range "start-end": start deve essere minore o uguale a end.
 /// L'estremo finale puo essere un IPv4 completo oppure solo l'ultimo
-/// ottetto (forma abbreviata, es. 192.168.1.1-254).
+/// ottetto (forma abbreviata, es. 192.168.1.1-254). Qualsiasi problema
+/// produce un unico messaggio fisso in italiano.
 fn parse_range(start: &str, end: &str) -> Result<(u32, u32)> {
-    let invalid = |msg: String| CoreError::InvalidTarget(format!("{start}-{end}: {msg}"));
-    let start_ip = Ipv4Addr::from_str(start).map_err(|e| invalid(format!("IP non valido: {e}")))?;
-    let end_ip = parse_range_end(start_ip, end).map_err(|e| invalid(e.to_string()))?;
+    let invalid = || CoreError::InvalidTarget(format!("{start}-{end}: intervallo non valido"));
+    let start_ip = Ipv4Addr::from_str(start).map_err(|_| invalid())?;
+    let end_ip = parse_range_end(start_ip, end).ok_or_else(invalid)?;
     let (start_u32, end_u32) = (u32::from(start_ip), u32::from(end_ip));
     if start_u32 > end_u32 {
-        return Err(invalid("range invertito".to_string()));
+        return Err(invalid());
     }
     Ok((start_u32, end_u32))
 }
 
 /// Parsa l'estremo finale di un range: IPv4 completo oppure ultimo ottetto.
-fn parse_range_end(start_ip: Ipv4Addr, end: &str) -> Result<Ipv4Addr> {
+/// `None` se il valore non e un ottetto valido (0-255) ne un IPv4 valido.
+fn parse_range_end(start_ip: Ipv4Addr, end: &str) -> Option<Ipv4Addr> {
     if !end.chars().all(|c| c.is_ascii_digit()) {
-        return Ipv4Addr::from_str(end).map_err(|e| CoreError::InvalidTarget(e.to_string()));
+        return Ipv4Addr::from_str(end).ok();
     }
-    let octet: u16 = end
-        .parse()
-        .map_err(|_| CoreError::InvalidTarget(format!("ottetto non valido: {end}")))?;
+    let octet: u16 = end.parse().ok()?;
     if octet > 255 {
-        return Err(CoreError::InvalidTarget(format!(
-            "ottetto non valido: {end}"
-        )));
+        return None;
     }
     let [a, b, c, _] = start_ip.octets();
-    Ok(Ipv4Addr::new(a, b, c, octet as u8))
+    Some(Ipv4Addr::new(a, b, c, octet as u8))
 }
 
 /// Parsa un CIDR in notazione IPv4 (es. 10.0.0.0/24) e restituisce
@@ -100,8 +101,8 @@ fn parse_range_end(start_ip: Ipv4Addr, end: &str) -> Result<Ipv4Addr> {
 /// di /31 la rete e il broadcast sono esclusi (come `Ipv4Net::hosts()`);
 /// per /31 e /32 tutti gli indirizzi sono considerati host.
 fn parse_cidr(token: &str) -> Result<(u32, u32)> {
-    let net =
-        Ipv4Net::from_str(token).map_err(|e| CoreError::InvalidTarget(format!("{token}: {e}")))?;
+    let net = Ipv4Net::from_str(token)
+        .map_err(|_| CoreError::InvalidTarget(format!("{token}: CIDR non valido")))?;
     // hosts() esclude rete e broadcast solo per prefisso < 31; primo e
     // ultimo si leggono da due copie indipendenti dell'iteratore (e un
     // intervallo, quindi next/next_back sono O(1) e non iterano tutto).
@@ -263,6 +264,37 @@ mod tests {
                 "atteso InvalidTarget per {input:?}, ottenuto {result:?}"
             );
         }
+    }
+
+    /// I messaggi d'errore sono testi fissi in italiano con il target
+    /// scritto dall'utente in coda.
+    #[test]
+    fn messaggi_di_errore_in_italiano() {
+        let err = parse_targets("999.1.1.1").expect_err("deve fallire");
+        assert_eq!(
+            err.to_string(),
+            "target non valido: 999.1.1.1: non e un indirizzo IPv4 valido (e supportato solo IPv4)"
+        );
+        let err = parse_targets("2001:db8::1").expect_err("deve fallire");
+        assert_eq!(
+            err.to_string(),
+            "target non valido: 2001:db8::1: non e un indirizzo IPv4 valido (e supportato solo IPv4)"
+        );
+        let err = parse_targets("10.0.0.0/33").expect_err("deve fallire");
+        assert_eq!(
+            err.to_string(),
+            "target non valido: 10.0.0.0/33: CIDR non valido"
+        );
+        let err = parse_targets("192.168.1.254-192.168.1.1").expect_err("deve fallire");
+        assert_eq!(
+            err.to_string(),
+            "target non valido: 192.168.1.254-192.168.1.1: intervallo non valido"
+        );
+        let err = parse_targets("10.0.0.1-999").expect_err("deve fallire");
+        assert_eq!(
+            err.to_string(),
+            "target non valido: 10.0.0.1-999: intervallo non valido"
+        );
     }
 
     #[test]

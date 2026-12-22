@@ -8,6 +8,7 @@ use rustscan_core::{
     target::parse_targets,
 };
 use std::net::IpAddr;
+use std::path::Path;
 use std::time::Instant;
 
 /// Esegue la scansione e ritorna il codice di uscita.
@@ -16,12 +17,21 @@ use std::time::Instant;
 pub async fn run(args: Args) -> anyhow::Result<i32> {
     let targets = resolve_targets(&args)?;
     let ports = parse_ports(&args.ports)?;
+    // Timeout e thread vengono validati prima di avviare la scansione:
+    // valori non sensati devono fallire subito, senza perdere risultati.
+    validate_numbers(args.timeout, args.threads).map_err(anyhow::Error::msg)?;
     // Il formato di export viene risolto prima di avviare la scansione:
     // estensione sconosciuta e nessun --format devono fallire subito.
     let export_format = match &args.output {
         Some(path) => Some(output::detect_format(path, args.format)?),
         None => None,
     };
+    // Il file di output viene verificato prima di avviare la scansione:
+    // cartella superiore inesistente o file non scrivibile devono fallire
+    // subito, senza perdere i risultati a scansione finita.
+    if let Some(path) = &args.output {
+        check_output_path(path).map_err(anyhow::Error::msg)?;
+    }
     let config = ScanConfig {
         max_concurrency: args.threads,
         timeout_ms: args.timeout,
@@ -67,14 +77,66 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
     progress.finish_and_clear();
 
     results.sort_by_key(|result| result.ip);
-    output::print_table(&results, args.show_dead);
+    // Se stdout e una pipe chiusa (es. `| head -1`) la scrittura fallisce
+    // con BrokenPipe: si esce con codice 0, senza messaggi ne panic.
+    if !output::print_table(&results, args.show_dead) {
+        return Ok(0);
+    }
     output::print_summary(&results, started.elapsed());
     // Il file di output viene creato solo ora, a scansione finita o
     // interrotta; contiene tutti gli host (vivi e morti) ordinati per IP.
     if let (Some(path), Some(format)) = (&args.output, export_format) {
         output::save_results(&results, format, path)?;
     }
-    Ok(i32::from(cancelled))
+    // 130 e il codice convenzionale per l'interruzione da Ctrl-C (vedi SPEC).
+    Ok(if cancelled { 130 } else { 0 })
+}
+
+/// Verifica che il percorso di output sia utilizzabile prima di avviare la
+/// scansione: la cartella superiore deve esistere ed essere una directory e
+/// il file deve poter essere aperto in scrittura SENZA troncamento
+/// (create + write, senza truncate). Se il file non esisteva ed e stato
+/// creato solo per la prova, viene rimosso prima di restituire.
+fn check_output_path(path: &Path) -> Result<(), String> {
+    // Un percorso senza componente di directory ("out.csv") si riferisce
+    // alla directory corrente.
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if !parent.is_dir() {
+        return Err(format!(
+            "la cartella {} non esiste o non e una directory",
+            parent.display()
+        ));
+    }
+    let existed = path.exists();
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        // Esplicito: il file NON deve essere troncato dalla verifica.
+        .truncate(false)
+        .open(path)
+        .map_err(|e| format!("impossibile aprire {} in scrittura: {e}", path.display()))?;
+    if !existed {
+        // Il file e stato creato solo per la prova: lo si rimuove cosi
+        // l'eventuale scansione successiva parte da un percorso pulito.
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(())
+}
+
+/// Valida i valori numerici prima di avviare la scansione: il timeout deve
+/// essere almeno 1 ms e il numero di thread almeno 1.
+fn validate_numbers(timeout_ms: u64, threads: usize) -> Result<(), String> {
+    if timeout_ms < 1 {
+        return Err("il timeout deve essere almeno 1 ms".to_string());
+    }
+    if threads < 1 {
+        return Err("i thread devono essere almeno 1".to_string());
+    }
+    Ok(())
 }
 
 /// Crea la barra di avanzamento su stderr; nascosta se `quiet` e true.
@@ -269,5 +331,67 @@ mod tests {
             !path.exists(),
             "il file non deve essere creato se il formato non e valido"
         );
+    }
+
+    /// Cartella superiore inesistente: errore con messaggio in italiano.
+    #[test]
+    fn check_output_path_cartella_inesistente_errore() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("manca").join("out.csv");
+        let err = check_output_path(&path).expect_err("deve fallire");
+        assert!(err.contains("non esiste"), "messaggio: {err}");
+    }
+
+    /// Un percorso che e una directory non puo essere usato come file.
+    #[test]
+    fn check_output_path_directory_errore() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("out.csv");
+        std::fs::create_dir(&path).expect("creazione directory");
+        assert!(check_output_path(&path).is_err());
+    }
+
+    /// File nuovo in cartella esistente: ok e nessun file residuo.
+    #[test]
+    fn check_output_path_file_nuovo_ok_e_nessun_residuo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("out.csv");
+        check_output_path(&path).expect("percorso valido");
+        assert!(
+            !path.exists(),
+            "il file creato per la prova deve essere rimosso"
+        );
+    }
+
+    /// File esistente: ok e il contenuto non viene modificato (niente truncate).
+    #[test]
+    fn check_output_path_file_esistente_ok_contenuto_intatto() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("out.csv");
+        std::fs::write(&path, "vecchio contenuto").expect("scrittura file");
+        check_output_path(&path).expect("percorso valido");
+        let content = std::fs::read_to_string(&path).expect("lettura file");
+        assert_eq!(content, "vecchio contenuto");
+    }
+
+    /// Valori numerici validi: nessun errore.
+    #[test]
+    fn validate_numbers_valori_validi() {
+        assert!(validate_numbers(1, 1).is_ok());
+        assert!(validate_numbers(1000, 200).is_ok());
+    }
+
+    /// Timeout pari a 0: errore con il messaggio previsto.
+    #[test]
+    fn validate_numbers_timeout_zero_errore() {
+        let err = validate_numbers(0, 10).expect_err("deve fallire");
+        assert_eq!(err, "il timeout deve essere almeno 1 ms");
+    }
+
+    /// Thread pari a 0: errore con il messaggio previsto.
+    #[test]
+    fn validate_numbers_threads_zero_errore() {
+        let err = validate_numbers(1000, 0).expect_err("deve fallire");
+        assert_eq!(err, "i thread devono essere almeno 1");
     }
 }
