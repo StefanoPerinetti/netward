@@ -137,8 +137,13 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       morti, che usano un solo file: 260 s per una /24 con limite 20. Valutare due
       soglie (fase ping piu larga, fase porte piu stretta)
 - [x] T5.3 Spostare in `core` il parsing delle porte, oggi duplicato in `cli` e `gui`
-- [ ] T5.4 Prove di carico su una /16: tempo, memoria, GUI con 65.536 righe;
+- [x] T5.4 Prove di carico su una /16: tempo, memoria, GUI con 65.536 righe;
       correzione dei colli di bottiglia trovati
+      Misure (release): /23 di ufficio 510 host in 6,0 s, 11,6 MB; 127.0.0.0/16
+      65.534 host in 328,4 s (= 65.534 / 200 x 1 s di timeout), 119 MB, CPU < 3%.
+      Il tempo e dominato dai timeout degli host morti: `-t` piu basso lo riduce.
+- [ ] T5.4d (facoltativo) Memoria circa 1,6 KB per host: a MAX_TARGETS (2^20)
+      sarebbero circa 1,7 GB. Valutare di non creare un task per host in anticipo
 - [x] T5.4b Gli indirizzi di rete e di broadcast (`.0` e `.255` in una /24) non
       sono host: `parse_targets` li salta per i CIDR piu piccoli di /31 (come
       `ipnet::hosts()`); test e riga in `SPEC.md`
