@@ -1,3 +1,4 @@
+<img src="assets/icon.png" width="128">
 # Netward
 
 [English](README.md) | **Italiano**
@@ -20,7 +21,7 @@ Scanner di rete per IPv4 in Rust, nello stile di Angry IP Scanner: scansiona int
 Serve una versione recente di Rust (`rustc --version`; installa con [rustup](https://rustup.rs)).
 
 ```bash
-git clone <indirizzo-del-repository> netward
+git clone https://github.com/StefanoPerinetti/netward.git netward
 cd netward
 cargo build --release
 ```
