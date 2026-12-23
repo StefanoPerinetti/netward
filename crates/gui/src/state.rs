@@ -101,9 +101,6 @@ impl Preferences {
             ));
         }
         let ports = ports_spec::parse_ports(&self.ports_text).map_err(|e| e.to_string())?;
-        if ports.is_empty() {
-            return Err("L'elenco delle porte non puo essere vuoto.".to_string());
-        }
         Ok(ScanConfig {
             max_concurrency: self.threads,
             timeout_ms: self.timeout_ms,

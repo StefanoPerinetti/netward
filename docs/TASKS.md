@@ -179,7 +179,7 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       compatibilita con la GPL-3.0); file `THIRD-PARTY-LICENSES` generato (per
       esempio con `cargo about`) e incluso nelle release e nel bundle `.app`
 - [x] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
-- [ ] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
+- [x] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
       `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`
 
 ## Fase 6 (v0.2): funzionalita
