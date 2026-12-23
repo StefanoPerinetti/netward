@@ -36,10 +36,15 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # L'eseguibile si chiama come l'app: macOS ne ricava il nome nel menu e nel Monitor Attivita
 cp "$BIN" "$APP/Contents/MacOS/Netward"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
-if [[ -f THIRD-PARTY-LICENSES ]]; then
-  cp THIRD-PARTY-LICENSES "$APP/Contents/Resources/THIRD-PARTY-LICENSES"
-else
-  echo "avviso: THIRD-PARTY-LICENSES non trovato (task T5.6c)" >&2
+FOUND_NOTICES=0
+for f in THIRD-PARTY-LICENSES THIRD-PARTY-LICENSES.html; do
+  if [[ -f "$f" ]]; then
+    cp "$f" "$APP/Contents/Resources/$f"
+    FOUND_NOTICES=1
+  fi
+done
+if [[ "$FOUND_NOTICES" -eq 0 ]]; then
+  echo "avviso: THIRD-PARTY-LICENSES(.html) non trovato (task T5.6c)" >&2
 fi
 
 ICON_KEY=""

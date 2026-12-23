@@ -174,11 +174,11 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [ ] T5.6b (facoltativo) Con colonne che sforano la finestra la barra verticale
       resta fuori vista finche non si scorre a destra: intestazione e barra
       verticale fisse fuori dall'area scorrevole
-- [ ] T5.6c Licenze delle dipendenze: `deny.toml` con elenco ammesso e eccezione per
+- [x] T5.6c Licenze delle dipendenze: `deny.toml` con elenco ammesso e eccezione per
       `epaint_default_fonts` (OFL-1.1 e Ubuntu Font License 1.0, da verificare la
       compatibilita con la GPL-3.0); file `THIRD-PARTY-LICENSES` generato (per
       esempio con `cargo about`) e incluso nelle release e nel bundle `.app`
-- [ ] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
+- [x] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
 - [ ] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
       `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`
 

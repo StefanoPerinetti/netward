@@ -1,0 +1,16 @@
+Netward - licenze di terze parti
+================================
+{{#each overview}}
+{{name}}: {{count}} crate
+{{/each}}
+{{#each licenses}}
+
+================================
+{{name}}
+Usata da:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

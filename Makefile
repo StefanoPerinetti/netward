@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test
+.PHONY: check fmt lint test licenses
 
 check: fmt lint test
 
@@ -13,3 +13,6 @@ test:
 
 fix:
 	cargo fmt --all
+
+licenses:
+	cargo about generate about.hbs > THIRD-PARTY-LICENSES
