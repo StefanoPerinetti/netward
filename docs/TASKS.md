@@ -149,13 +149,29 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       `ipnet::hosts()`); test e riga in `SPEC.md`
 - [ ] T5.4c README: il rilevamento si basa sul ping (ICMP o TCP): su Wi-Fi molti
       telefoni rispondono tardi o per niente; consigliare `-t 2000`
-- [ ] T5.5 Tolleranza agli errori: messaggi chiari, nessun panic con input anomali
-- [ ] T5.6 Documentazione (README, uso, limiti) e licenza
+- [x] T5.5 Tolleranza agli errori della CLI: file di output verificato prima della
+      scansione, Ctrl-C esce con 130 (era `i32::from(bool)` = 1), `-t 0` e
+      `--threads 0` rifiutati, messaggi sui target in italiano, pipe chiusa senza panic
+- [ ] T5.5b (GUI) Batteria a mano: campi vuoti, IP non valido, Avvia/Ferma ripetuti,
+      export su percorso non scrivibile, chiusura durante una scansione
+- [ ] T5.5c Accenti nei messaggi per l'utente ("e" al posto di "è" in
+      "non e un indirizzo IPv4 valido"): CLI, core, GUI; aggiornare i test
+- [x] T5.5d Rinomina del progetto in **Netward** (crate `netward-core`, `netward-cli`,
+      `netward-gui`; binari `netward` e `netward-gui`; cartella delle preferenze
+      `Netward`; User-Agent del banner `netward`); script a mano, commit a parte
+      prima di README e bundle `.app`
+- [x] T5.6a README in inglese (`README.md`) e in italiano (`README-it.md`)
+- [ ] T5.6 Documentazione (README, uso, limiti) e licenza (GPL-3.0-or-later,
+      da confermare; file LICENSE dal sito GNU)
       (da dichiarare: il banner invia una richiesta HEAD alle porte HTTP,
       visibile nei log degli host; uso solo su reti proprie o autorizzate)
 - [ ] T5.6b (facoltativo) Con colonne che sforano la finestra la barra verticale
       resta fuori vista finche non si scorre a destra: intestazione e barra
       verticale fisse fuori dall'area scorrevole
+- [ ] T5.6c Licenze delle dipendenze: `deny.toml` con elenco ammesso e eccezione per
+      `epaint_default_fonts` (OFL-1.1 e Ubuntu Font License 1.0, da verificare la
+      compatibilita con la GPL-3.0); file `THIRD-PARTY-LICENSES` generato (per
+      esempio con `cargo about`) e incluso nelle release e nel bundle `.app`
 - [ ] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
 - [ ] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
       `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`
@@ -178,3 +194,8 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
 - [ ] T6.5 Banner HTTPS: serve una libreria TLS; verificare se esiste un backend
       in Rust puro, altrimenti dichiarare il limite nel README. Prima T4.8
 - [ ] T6.6 Decisione su T4.2-bis (MAC su macOS 27) con i risultati di T6.1
+- [ ] T6.7 Rilevamento: se il ping ICMP non risponde, provare una connessione TCP
+      sulle porte scelte (host che filtrano il ping oggi risultano morti anche con
+      porte aperte); opzione per scegliere il metodo
+- [ ] T6.8 Interfaccia e messaggi anche in inglese (scelta in base alla lingua del
+      sistema o a un'opzione); oggi GUI e messaggi della CLI sono solo in italiano

@@ -1,116 +1,120 @@
 # Netward
 
-Scanner di rete per IPv4 in Rust, nello stile di Angry IP Scanner: scansiona intervalli di indirizzi, mostra quali host rispondono e raccoglie hostname, porte TCP aperte e banner dei servizi. Ha un'interfaccia a riga di comando (`netward`) e una grafica (`netward-gui`), entrambe basate sulla stessa libreria.
+**English** | [Italiano](README-it.md)
 
-> **Usa Netward solo su reti tue o per le quali hai un'autorizzazione esplicita.** La scansione genera traffico che può essere registrato o segnalato dai dispositivi e dagli amministratori di rete. Vedi [Cosa invia Netward](#cosa-invia-netward).
+An IPv4 network scanner written in Rust, in the style of Angry IP Scanner: it scans address ranges, shows which hosts respond, and collects hostnames, open TCP ports and service banners. It comes with a command-line interface (`netward`) and a graphical one (`netward-gui`), both built on the same library.
 
-## Funzioni
+> **Use Netward only on networks you own or have explicit permission to scan.** Scanning generates traffic that devices and network administrators may log or report. See [What Netward sends](#what-netward-sends).
 
-- Input: IP singolo, intervallo (`192.168.1.1-254`), CIDR (`10.0.0.0/24`), elenchi separati da virgola o spazi, file con un target per riga.
-- Per ogni host: stato (vivo, morto, errore), tempo di risposta, hostname (DNS inverso), porte TCP aperte e banner dei servizi.
-- Scansione concorrente, con timeout e numero di host in parallelo configurabili.
-- Esportazione in CSV, JSON e TXT.
-- Interfaccia grafica con tabella in streaming, ordinamento, filtro per host vivi, ricerca, colonne selezionabili e ridimensionabili, preferenze salvate su file.
-- Pensato per dare risultati affidabili: se il sistema esaurisce i file aperti, Netward riduce la concorrenza e segnala gli host non verificati invece di dichiararli morti.
+## Features
 
-## Compilare
+- Input: a single IP, a range (`192.168.1.1-254`), a CIDR block (`10.0.0.0/24`), lists separated by commas or spaces, or a file with one target per line.
+- For each host: status (alive, dead, error), response time, hostname (reverse DNS), open TCP ports and service banners.
+- Concurrent scanning, with configurable timeout and number of hosts scanned in parallel.
+- Export to CSV, JSON and TXT.
+- Graphical interface with a streaming table, sorting, an alive-only filter, search, selectable and resizable columns, and preferences saved to a file.
+- Built to give reliable results: if the system runs out of open files, Netward lowers its concurrency and flags the hosts it could not verify instead of reporting them as dead.
 
-Serve una versione recente di Rust (`rustc --version`; installa con [rustup](https://rustup.rs)).
+## Building
+
+You need a recent version of Rust (`rustc --version`; install it with [rustup](https://rustup.rs)).
 
 ```bash
-git clone <indirizzo-del-repository> netward
+git clone <repository-url> netward
 cd netward
 cargo build --release
 ```
 
-I programmi si trovano in `target/release/`: `netward` (riga di comando) e `netward-gui` (interfaccia grafica).
+The programs end up in `target/release/`: `netward` (command line) and `netward-gui` (graphical interface).
 
-Netward è sviluppato e provato su **macOS**. Il codice è pensato per essere portabile, ma Linux e Windows non sono stati verificati.
+Netward is developed and tested on **macOS**. The code is meant to be portable, but Linux and Windows have not been verified.
 
-## Uso da riga di comando
+## Command-line usage
 
 ```bash
 netward 192.168.1.0/24
 netward 192.168.1.1-100 -p 22,80,443,8000-8010 -t 2000
-netward -f elenco.txt -o risultati.csv
-netward 10.0.0.0/24 --show-dead --format json -o risultati.json
+netward -f hosts.txt -o results.csv
+netward 10.0.0.0/24 --show-dead --format json -o results.json
 ```
 
-| Opzione | Significato | Predefinito |
+| Option | Meaning | Default |
 |---|---|---|
-| `TARGET` | IP, intervallo, CIDR o elenco | – |
-| `-f`, `--file FILE` | file con un target per riga (`#` per i commenti) | – |
-| `-p`, `--ports PORTE` | porte e intervalli, es. `22,80,8000-8010` | `22,80,443` |
-| `-t`, `--timeout MS` | timeout per operazione, in millisecondi | `1000` |
-| `--threads N` | host elaborati in parallelo | `200` |
-| `-o`, `--output FILE` | salva i risultati; il formato si deduce dall'estensione | – |
-| `--format csv\|json\|txt` | formato dell'esportazione | dall'estensione |
-| `--show-dead` | mostra anche gli host morti e quelli in errore | no |
-| `-q`, `--quiet` | nessuna barra di avanzamento né avvisi | no |
+| `TARGET` | IP, range, CIDR block or list | – |
+| `-f`, `--file FILE` | file with one target per line (`#` starts a comment) | – |
+| `-p`, `--ports PORTS` | ports and ranges, e.g. `22,80,8000-8010` | `22,80,443` |
+| `-t`, `--timeout MS` | timeout per operation, in milliseconds | `1000` |
+| `--threads N` | hosts processed in parallel | `200` |
+| `-o`, `--output FILE` | save the results; the format is deduced from the extension | – |
+| `--format csv\|json\|txt` | export format | from the extension |
+| `--show-dead` | also show dead hosts and hosts with errors | off |
+| `-q`, `--quiet` | no progress bar and no warnings | off |
 
-La tabella esce su stdout; barra di avanzamento, riepilogo ed errori su stderr. Codici di uscita: `0` tutto bene, `1` errore, `2` argomenti non validi, `130` interrotto con Ctrl-C (i risultati parziali vengono comunque stampati e salvati).
+The table goes to stdout; the progress bar, the summary and errors go to stderr. Exit codes: `0` success, `1` error, `2` invalid arguments, `130` interrupted with Ctrl-C (partial results are still printed and saved).
 
-Con CIDR minori di /31 gli indirizzi di rete e di broadcast sono esclusi. Il limite è di 1.048.576 indirizzi per scansione.
+For CIDR blocks smaller than /31, the network and broadcast addresses are excluded. A scan is limited to 1,048,576 addresses.
 
-## Interfaccia grafica
+## Graphical interface
 
-Avvia `netward-gui`, scrivi l'indirizzo iniziale e finale (oppure un CIDR nel primo campo, lasciando vuoto il secondo) e premi **Avvia**. La tabella si riempie mentre la scansione procede.
+Run `netward-gui`, type the first and last address (or a CIDR block in the first field, leaving the second empty) and press **Avvia** (Start). The table fills in as the scan progresses.
 
-- Un clic sull'intestazione ordina (gli IP si ordinano in modo numerico).
-- **Solo host vivi** e il campo **Cerca** filtrano le righe; il menu **Colonne** mostra o nasconde le colonne (Banner è nascosta all'inizio).
-- **File > Esporta...** salva in CSV, JSON o TXT; **Strumenti > Preferenze...** imposta timeout, thread e porte per le scansioni successive.
-- Le preferenze, gli ultimi indirizzi e le colonne visibili sono salvati in:
+> The graphical interface and the messages of the command-line program are currently in Italian; an English version is planned.
+
+- Click a column header to sort (IP addresses sort numerically).
+- **Solo host vivi** (alive hosts only) and the **Cerca** (search) field filter the rows; the **Colonne** (columns) menu shows or hides columns (Banner is hidden at first).
+- **File > Esporta...** saves to CSV, JSON or TXT; **Strumenti > Preferenze...** sets timeout, threads and ports for later scans.
+- Preferences, the last addresses used and the visible columns are saved to:
   - macOS: `~/Library/Application Support/Netward/config.toml`
-  - altri sistemi: `$XDG_CONFIG_HOME/netward/config.toml` oppure `~/.config/netward/config.toml`
+  - other systems: `$XDG_CONFIG_HOME/netward/config.toml` or `~/.config/netward/config.toml`
 
-Un file di configurazione mancante o danneggiato non impedisce l'avvio: si usano i valori predefiniti e viene mostrato un messaggio.
+A missing or damaged configuration file never prevents startup: defaults are used and a message is shown.
 
-## Formati di esportazione
+## Export formats
 
-- **CSV**: `ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner`. `alive` vale `true`, `false` oppure `error` (host non verificato per esaurimento di risorse). Le porte sono separate da `;`.
-- **JSON**: un array di oggetti, con tutti i valori raccolti per ogni host.
-- **TXT**: una riga per host, pensata per la lettura; i campi mancanti sono omessi, quindi per elaborazioni automatiche usa CSV o JSON.
+- **CSV**: `ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner`. `alive` is `true`, `false` or `error` (host not verified because of resource exhaustion). Ports are separated by `;`.
+- **JSON**: an array of objects, with every value collected for each host.
+- **TXT**: one line per host, meant for reading; missing fields are omitted, so use CSV or JSON for automated processing.
 
-## Come rileva gli host
+## How hosts are detected
 
-Netward considera vivo un host che risponde a un ping ICMP (senza privilegi di amministratore; se il socket non è disponibile prova una connessione TCP). Per gli host vivi raccoglie poi hostname, porte e banner.
+Netward considers a host alive if it answers an ICMP ping (without administrator privileges; if the socket is not available it tries a TCP connection instead). For alive hosts it then collects the hostname, ports and banners.
 
-## Limiti noti
+## Known limitations
 
-- **Il rilevamento si basa sul ping.** Un host che non risponde al ping, per esempio per un firewall, risulta morto anche se ha porte aperte. Su Wi-Fi molti telefoni rispondono in ritardo o per niente: prova `-t 2000`. Il numero di host trovati può variare da una scansione all'altra.
-- **Solo IPv4.**
-- **MAC e produttore su macOS 27.** Apple limita ai soli programmi con uno speciale permesso la lettura dei MAC degli altri host della rete; Netward non lo possiede, quindi le colonne MAC e Vendor restano vuote su quella versione (la CLI le nasconde se sono vuote). Su altri sistemi la lettura del MAC non è stata verificata.
-- **Banner:** solo HTTP in chiaro e servizi che parlano per primi (SSH, FTP, SMTP...). Le porte HTTPS non sono sondate.
-- **Il tempo di una scansione è dominato dai timeout degli host che non rispondono.** Per una `/16` con timeout di 1 secondo e 200 host in parallelo servono circa 5 minuti e mezzo.
-- **Limite di file aperti.** Netward alza il limite del processo fino a 10240 e riduce da solo la concorrenza se non basta, avvisandoti. Su una rete grande con un limite basso la scansione sarà più lenta, ma i risultati restano corretti.
+- **Detection relies on ping.** A host that does not answer ping, for example because of a firewall, is reported as dead even if it has open ports. On Wi-Fi many phones answer late or not at all: try `-t 2000`. The number of hosts found may vary from one scan to the next.
+- **IPv4 only.**
+- **MAC address and vendor on macOS 27.** Apple restricts reading other hosts' MAC addresses to programs holding a special entitlement. Netward does not have it, so the MAC and Vendor columns stay empty on that version (the command line hides them when empty). On other systems MAC lookup has not been verified.
+- **Banners:** plain HTTP and services that speak first (SSH, FTP, SMTP...). HTTPS ports are not probed.
+- **Scan time is dominated by the timeouts of hosts that do not answer.** A `/16` with a 1-second timeout and 200 hosts in parallel takes about five and a half minutes.
+- **Open-file limit.** Netward raises the process limit up to 10240 and lowers its concurrency automatically if that is not enough, warning you. On a large network with a low limit the scan will be slower, but the results remain correct.
 
-## Cosa invia Netward
+## What Netward sends
 
-- Un ping ICMP a ogni indirizzo (o, in mancanza del socket ICMP, tentativi di connessione TCP).
-- Una richiesta DNS inversa per ogni host vivo.
-- Un tentativo di connessione TCP a ciascuna delle porte scelte.
-- Sulle porte già risultate aperte: per le porte HTTP (80, 8000, 8008, 8080, 8888) una richiesta `HEAD /` con `User-Agent: netward`, **visibile nei registri dei server**; sulle altre porte solo ascolto, senza inviare dati.
+- An ICMP ping to every address (or, if the ICMP socket is unavailable, TCP connection attempts).
+- A reverse DNS query for every alive host.
+- A TCP connection attempt to each of the chosen ports.
+- On ports found open: for HTTP ports (80, 8000, 8008, 8080, 8888) a `HEAD /` request with `User-Agent: netward`, **which is visible in server logs**; on other ports it only listens and sends no data.
 
-Netward non invia dati altrove e non contiene telemetria. L'unica connessione che esce dalla scansione è quella verso gli indirizzi che scegli.
+Netward sends no data elsewhere and contains no telemetry. The only connections it makes are the scan itself, to the addresses you choose.
 
-## Struttura del progetto
+## Project layout
 
-Un workspace Cargo con tre crate:
+A Cargo workspace with three crates:
 
-- `crates/core`: libreria con la logica (parsing dei target, fetcher, scanner concorrente, esportazione);
-- `crates/cli`: il programma `netward`;
-- `crates/gui`: il programma `netward-gui`, basato su [egui](https://github.com/emilk/egui).
+- `crates/core`: the library with the logic (target parsing, fetchers, concurrent scanner, export);
+- `crates/cli`: the `netward` program;
+- `crates/gui`: the `netward-gui` program, built on [egui](https://github.com/emilk/egui).
 
-Per sviluppare: `make check` esegue formattazione, `clippy` con avvisi come errori e tutti i test. Le specifiche sono in `docs/SPEC.md` e lo stato dei lavori in `docs/TASKS.md`.
+To develop: `make check` runs formatting, `clippy` with warnings as errors, and all tests. The specification is in `docs/SPEC.md` and the work status in `docs/TASKS.md` (both in Italian).
 
-Il progetto è stato scritto con l'assistenza di un modello di intelligenza artificiale in locale, seguendo le regole di `AGENTS.md`, con revisione e verifica manuale da parte dell'autore.
+The project was written with the help of a local AI model, following the rules in `AGENTS.md`, with manual review and verification by the author.
 
-## Idee per le prossime versioni
+## Ideas for future versions
 
-NetBIOS e mDNS per nomi e MAC, comandi personalizzati su un host (ssh, ping, apri nel browser), larghezze delle colonne salvate, rilevamento anche con TCP per gli host che filtrano il ping, banner HTTPS.
+NetBIOS and mDNS for names and MAC addresses, custom commands on a host (ssh, ping, open in browser), saved column widths, TCP-based detection for hosts that filter ping, HTTPS banners.
 
-## Licenza
+## License
 
-Netward è software libero, distribuito con licenza **GNU General Public License, versione 3 o successiva** (`GPL-3.0-or-later`). Puoi usarlo, studiarlo, modificarlo e ridistribuirlo; le versioni modificate che distribuisci devono mantenere la stessa licenza e fornire il codice sorgente. Il testo completo è nel file [LICENSE](LICENSE).
+Netward is free software, released under the **GNU General Public License, version 3 or later** (`GPL-3.0-or-later`). You may use, study, modify and redistribute it; modified versions you distribute must keep the same license and provide the source code. The full text is in the [LICENSE](LICENSE) file.
 
-Il database dei produttori delle schede di rete è ricavato dal registro pubblico OUI dell'IEEE.
+The network-card vendor database is derived from the IEEE's public OUI registry.
