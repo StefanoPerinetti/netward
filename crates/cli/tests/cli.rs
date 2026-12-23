@@ -1,4 +1,4 @@
-//! Test di integrazione del binario rustscan-ip.
+//! Test di integrazione del binario netward.
 //!
 //! Tutti i test usano solo 127.0.0.1 e porte effimere: nessuna
 //! dipendenza dalla rete esterna ne da porte fisse.
@@ -23,7 +23,7 @@ fn open_listener() -> (TcpListener, u16) {
 fn scansione_localhost_rileva_ip_e_porta_aperta() {
     let (_listener, port) = open_listener();
     let port_str = port.to_string();
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .args(["127.0.0.1", "-p", port_str.as_str(), "-t", "500", "--quiet"])
         .assert()
@@ -41,7 +41,7 @@ fn export_csv_contiene_intestazione_e_riga_di_localhost() {
     let (_listener, port) = open_listener();
     let port_str = port.to_string();
     let out_str = out.to_str().expect("percorso valido");
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .args([
             "127.0.0.1",
@@ -76,7 +76,7 @@ fn export_json_contiene_array_e_localhost() {
     let (_listener, port) = open_listener();
     let port_str = port.to_string();
     let out_str = out.to_str().expect("percorso valido");
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .args([
             "127.0.0.1",
@@ -102,7 +102,7 @@ fn export_json_contiene_array_e_localhost() {
 /// contiene "errore".
 #[test]
 fn target_non_valido_errore_su_stderr() {
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .args(["999.1.1.1", "-t", "500", "--quiet"])
         .assert()
@@ -113,21 +113,21 @@ fn target_non_valido_errore_su_stderr() {
 /// Nessun target ne --file: exit code diverso da 0.
 #[test]
 fn nessun_target_ne_file_errore() {
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .assert()
         .failure();
 }
 
-/// --help: exit code 0 e stdout contiene "rustscan-ip".
+/// --help: exit code 0 e stdout contiene "netward".
 #[test]
 fn help_contiene_il_nome_del_binario() {
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .arg("--help")
         .assert()
         .success()
-        .stdout(predicate::str::contains("rustscan-ip"));
+        .stdout(predicate::str::contains("netward"));
 }
 
 /// Percorso di output in una cartella inesistente: errore su una riga in
@@ -138,7 +138,7 @@ fn output_in_cartella_inesistente_errore_prima_della_scansione() {
     let dir = tempdir().expect("tempdir");
     let out = dir.path().join("manca").join("out.csv");
     let out_str = out.to_str().expect("percorso valido");
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .args(["127.0.0.1", "-p", "22", "-o", out_str, "--quiet"])
         .assert()
@@ -150,7 +150,7 @@ fn output_in_cartella_inesistente_errore_prima_della_scansione() {
 /// Timeout pari a 0: errore su una riga e exit code 1 prima della scansione.
 #[test]
 fn timeout_zero_errore_prima_della_scansione() {
-    Command::cargo_bin("rustscan-ip")
+    Command::cargo_bin("netward")
         .expect("binario compilato")
         .args(["127.0.0.1", "-t", "0", "--quiet"])
         .assert()
@@ -168,7 +168,7 @@ fn ctrl_c_esce_con_codice_130_e_salva_il_file() {
     let dir = tempdir().expect("tempdir");
     let out = dir.path().join("out.csv");
     let out_str = out.to_str().expect("percorso valido");
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustscan-ip"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_netward"))
         .args(["127.0.0.0/20", "-q", "-o", out_str])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

@@ -315,20 +315,20 @@ mod tests {
 
     /// Test manuale (fuori dalla CI): richiede una LAN reale.
     /// Eseguire con:
-    ///   RUSTSCAN_TEST_IP=<ip della tua LAN> cargo test -p rustscan-core -- --ignored --nocapture
-    /// L'IP e letto dalla variabile d'ambiente RUSTSCAN_TEST_IP: se assente
+    ///   NETWARD_TEST_IP=<ip della tua LAN> cargo test -p netward-core -- --ignored --nocapture
+    /// L'IP e letto dalla variabile d'ambiente NETWARD_TEST_IP: se assente
     /// (o non e un IP valido) il test stampa un messaggio e termina senza
     /// fallire, cosi resta utilizzabile su qualsiasi rete.
     #[tokio::test]
     #[ignore]
     async fn fetch_ip_reale_della_lan() {
         // IP letto dall'ambiente: il test non dipende da una rete specifica.
-        let Some(raw_ip) = std::env::var("RUSTSCAN_TEST_IP").ok() else {
-            println!("RUSTSCAN_TEST_IP non impostata: test manuale saltato (impostalo su un IP della tua LAN)");
+        let Some(raw_ip) = std::env::var("NETWARD_TEST_IP").ok() else {
+            println!("NETWARD_TEST_IP non impostata: test manuale saltato (impostalo su un IP della tua LAN)");
             return;
         };
         let Ok(ip) = raw_ip.trim().parse::<IpAddr>() else {
-            println!("RUSTSCAN_TEST_IP non e un IP valido ({raw_ip:?}): test manuale saltato");
+            println!("NETWARD_TEST_IP non e un IP valido ({raw_ip:?}): test manuale saltato");
             return;
         };
 

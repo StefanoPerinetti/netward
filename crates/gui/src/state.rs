@@ -1,4 +1,4 @@
-use rustscan_core::{
+use netward_core::{
     config::ScanConfig,
     ports_spec,
     result::{FetchValue, HostResult, ScanEvent},

@@ -3,7 +3,7 @@ use crate::output;
 use crate::ports_arg::parse_ports;
 use anyhow::bail;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use rustscan_core::{
+use netward_core::{
     config::ScanConfig, fetchers::default_fetchers, limits, result::ScanEvent, scanner::start_scan,
     target::parse_targets,
 };
@@ -157,7 +157,7 @@ fn build_progress(total: usize, quiet: bool) -> ProgressBar {
 
 /// Risolve i target della scansione: concatena il target posizionale con
 /// il contenuto del file indicato da --file (un target per riga) e li
-/// interpreta tramite rustscan_core::target::parse_targets.
+/// interpreta tramite netward_core::target::parse_targets.
 /// Errore se non e presente ne un target ne un file, o se il risultato
 /// non contiene alcun indirizzo.
 fn resolve_targets(args: &Args) -> anyhow::Result<Vec<IpAddr>> {
@@ -256,7 +256,7 @@ mod tests {
     fn file_inesistente_errore() {
         let args = args_with(
             None,
-            Some(Path::new("/tmp/definitely-missing-rustscan-file")),
+            Some(Path::new("/tmp/definitely-missing-netward-file")),
         );
         assert!(resolve_targets(&args).is_err());
     }

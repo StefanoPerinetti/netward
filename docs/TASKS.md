@@ -67,7 +67,7 @@ Task per il modello:
       per il MacFetcher (a mano, commit separato)
 - [x] T4.2 `fetchers/mac.rs`: MAC da `arp -n` (macOS). Parsing provato sugli output
       reali; verifica su LAN PENDENTE (vedi T4.2-bis)
-- [x] T4.2-fix Test `#[ignore]` indipendente dalla rete: IP da `RUSTSCAN_TEST_IP`,
+- [x] T4.2-fix Test `#[ignore]` indipendente dalla rete: IP da `NETWARD_TEST_IP`,
       output grezzo di `arp` nel messaggio di errore, warm-up solo nel test
 - [ ] T4.2-bis (decisione, Fase 6) Causa individuata: macOS 27 limita per
       scelta di privacy la lettura dei MAC degli altri host (tabella ARP) ai
@@ -80,7 +80,7 @@ Task per il modello:
       B) bundle .app firmato con l'entitlement (richiede un account Apple Developer
          e il profilo; da verificare i requisiti);
       C) importare l'output di `arp -an` lanciato dall'utente in Terminale
-         (`arp -an | rustscan-ip --arp-stdin ...`): i processi Apple lanciati da
+         (`arp -an | netward --arp-stdin ...`): i processi Apple lanciati da
          Terminale vedono la tabella, il nostro programma la riceve da stdin;
       D) MAC da NetBIOS node status (vedi T6.1) per gli host che rispondono.
 - [x] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il

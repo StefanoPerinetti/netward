@@ -1,6 +1,6 @@
 use crate::args::OutFormat;
 use comfy_table::Table;
-use rustscan_core::{
+use netward_core::{
     export::{export, ExportFormat},
     result::{FetchValue, HostResult},
 };
@@ -291,7 +291,7 @@ pub fn detect_format(path: &Path, format: Option<OutFormat>) -> anyhow::Result<E
 }
 
 /// Crea il file di output e ci scrive i risultati nel formato indicato
-/// tramite rustscan_core::export::export; al termine stampa su stderr
+/// tramite netward_core::export::export; al termine stampa su stderr
 /// "Salvato: <percorso>".
 pub fn save_results(
     results: &[HostResult],

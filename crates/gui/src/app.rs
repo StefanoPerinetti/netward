@@ -10,7 +10,7 @@ use crate::state::{
 use crate::worker::Worker;
 use eframe::egui;
 use egui_extras::{Column as TableColumn, TableBuilder};
-use rustscan_core::{
+use netward_core::{
     export::{export, ExportFormat},
     limits,
     result::HostResult,
@@ -98,7 +98,7 @@ fn progress_fraction(done: usize, total: usize) -> f32 {
     }
 }
 
-/// Percorso di default per l'export: `~/rustscan.csv`. La home viene letta
+/// Percorso di default per l'export: `~/netward.csv`. La home viene letta
 /// dalle variabili d'ambiente (HOME su Unix, USERPROFILE su Windows); se
 /// assente si usa la directory corrente.
 fn default_export_path() -> String {
@@ -106,7 +106,7 @@ fn default_export_path() -> String {
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
     Path::new(&home)
-        .join("rustscan.csv")
+        .join("netward.csv")
         .to_string_lossy()
         .into_owned()
 }
@@ -148,7 +148,7 @@ fn write_export(
     rows: &[HostResult],
     format: ExportFormat,
     path: &Path,
-) -> rustscan_core::Result<()> {
+) -> netward_core::Result<()> {
     let file = std::fs::File::create(path)?;
     let mut writer = std::io::BufWriter::new(file);
     export(rows, format, &mut writer)?;
@@ -825,11 +825,11 @@ mod tests {
     }
 
     #[test]
-    fn default_export_path_finisce_in_rustscan_csv() {
+    fn default_export_path_finisce_in_netward_csv() {
         let path = default_export_path();
         assert!(
-            path.ends_with("rustscan.csv"),
-            "atteso ~/rustscan.csv, ottenuto {path}"
+            path.ends_with("netward.csv"),
+            "atteso ~/netward.csv, ottenuto {path}"
         );
     }
 
@@ -863,7 +863,7 @@ mod tests {
     #[test]
     fn write_export_csv_contiene_le_righe_ordinate() {
         let path = std::env::temp_dir().join(format!(
-            "rustscan_gui_export_test_{}.csv",
+            "netward_gui_export_test_{}.csv",
             std::process::id()
         ));
         let mut rows = vec![host_ip("10.0.0.2"), host_ip("10.0.0.1")];
@@ -885,7 +885,7 @@ mod tests {
     fn do_export_senza_righe_scive_file_con_solo_intestazione() {
         let mut app = App::with_config_path(None);
         let path = std::env::temp_dir().join(format!(
-            "rustscan_gui_export_test_vuoto_{}.csv",
+            "netward_gui_export_test_vuoto_{}.csv",
             std::process::id()
         ));
         app.export_path = path.to_string_lossy().into_owned();
@@ -947,7 +947,7 @@ mod tests {
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir =
-            std::env::temp_dir().join(format!("rustscan_gui_app_cfg_{}_{}", std::process::id(), n));
+            std::env::temp_dir().join(format!("netward_gui_app_cfg_{}_{}", std::process::id(), n));
         let path = dir.join("config.toml");
         std::fs::create_dir_all(&dir).expect("cartella di test creata");
         std::fs::write(

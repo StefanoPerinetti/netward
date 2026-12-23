@@ -1,4 +1,4 @@
-# SPEC: RustScan-IP
+# SPEC: Netward
 
 Scanner di rete in Rust, in stile Angry IP Scanner. Workspace con tre crate:
 `core` (libreria), `cli` (riga di comando) e `gui` (egui).
@@ -66,7 +66,7 @@ L'export include tutti gli host (vivi e morti), ordinati per IP in modo numerico
 ## 5. Interfaccia a riga di comando
 
 ```
-rustscan-ip [TARGET] [-f FILE] [-p PORTE] [-t MS] [--threads N]
+netward [TARGET] [-f FILE] [-p PORTE] [-t MS] [--threads N]
             [-o FILE] [--format csv|json|txt] [--show-dead] [-q]
 ```
 
@@ -91,9 +91,9 @@ rustscan-ip [TARGET] [-f FILE] [-p PORTE] [-t MS] [--threads N]
 ## 7. Preferenze
 
 - Salvate in un file TOML:
-  - macOS: `~/Library/Application Support/RustScan-IP/config.toml`
-  - altri sistemi: `$XDG_CONFIG_HOME/rustscan-ip/config.toml` oppure
-    `~/.config/rustscan-ip/config.toml`
+  - macOS: `~/Library/Application Support/Netward/config.toml`
+  - altri sistemi: `$XDG_CONFIG_HOME/netward/config.toml` oppure
+    `~/.config/netward/config.toml`
 - Contenuto: timeout, thread, porte, ultimi IP iniziale/finale, filtro "solo
   host vivi", colonne visibili.
 - Scrittura atomica (file temporaneo e rinomina). Un file mancante o corrotto

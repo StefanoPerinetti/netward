@@ -1,14 +1,14 @@
 [package]
-name = "rustscan-cli"
+name = "netward-cli"
 edition.workspace = true
 version.workspace = true
 
 [[bin]]
-name = "rustscan-ip"
+name = "netward"
 path = "src/main.rs"
 
 [dependencies]
-rustscan-core = { path = "../core" }
+netward-core = { path = "../core" }
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"

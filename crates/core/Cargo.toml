@@ -1,5 +1,5 @@
 [package]
-name = "rustscan-core"
+name = "netward-core"
 edition.workspace = true
 version.workspace = true
 

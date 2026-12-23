@@ -10,7 +10,7 @@ pub enum OutFormat {
 
 /// Scanner di rete in stile Angry IP Scanner.
 #[derive(Debug, Parser)]
-#[command(name = "rustscan-ip", version, about)]
+#[command(name = "netward", version, about)]
 pub struct Args {
     /// Target: IP, range (a-b), CIDR o elenco separato da virgole.
     pub target: Option<String>,

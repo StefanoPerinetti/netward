@@ -1,14 +1,14 @@
 [package]
-name = "rustscan-gui"
+name = "netward-gui"
 edition.workspace = true
 version.workspace = true
 
 [[bin]]
-name = "rustscan-ip-gui"
+name = "netward-gui"
 path = "src/main.rs"
 
 [dependencies]
-rustscan-core = { path = "../core" }
+netward-core = { path = "../core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 eframe = "0.29"
 egui_extras = "0.29"

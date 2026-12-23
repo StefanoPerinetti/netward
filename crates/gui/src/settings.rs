@@ -48,21 +48,21 @@ impl Default for Settings {
 
 /// Percorso del file di configurazione.
 ///
-/// - macOS: `<home>/Library/Application Support/RustScan-IP/config.toml`
-/// - altri sistemi: `<xdg>/rustscan-ip/config.toml` oppure
-///   `<home>/.config/rustscan-ip/config.toml`
+/// - macOS: `<home>/Library/Application Support/Netward/config.toml`
+/// - altri sistemi: `<xdg>/netward/config.toml` oppure
+///   `<home>/.config/netward/config.toml`
 ///
 /// Restituisce `None` se manca la home (e, sui sistemi non macOS, manca
 /// anche la variabile XDG).
 pub fn config_path(home: Option<&str>, xdg: Option<&str>, macos: bool) -> Option<PathBuf> {
     if macos {
         let home = home?;
-        Some(PathBuf::from(home).join("Library/Application Support/RustScan-IP/config.toml"))
+        Some(PathBuf::from(home).join("Library/Application Support/Netward/config.toml"))
     } else if let Some(xdg) = xdg {
-        Some(PathBuf::from(xdg).join("rustscan-ip/config.toml"))
+        Some(PathBuf::from(xdg).join("netward/config.toml"))
     } else {
         let home = home?;
-        Some(PathBuf::from(home).join(".config/rustscan-ip/config.toml"))
+        Some(PathBuf::from(home).join(".config/netward/config.toml"))
     }
 }
 
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(
             p,
             Some(PathBuf::from(
-                "/Users/test/Library/Application Support/RustScan-IP/config.toml"
+                "/Users/test/Library/Application Support/Netward/config.toml"
             ))
         );
     }
@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn config_path_con_xdg_ha_la_priorita_sulla_home() {
         let p = config_path(Some("/home/test"), Some("/xdg"), false);
-        assert_eq!(p, Some(PathBuf::from("/xdg/rustscan-ip/config.toml")));
+        assert_eq!(p, Some(PathBuf::from("/xdg/netward/config.toml")));
     }
 
     #[test]
@@ -236,7 +236,7 @@ mod tests {
         let p = config_path(Some("/home/test"), None, false);
         assert_eq!(
             p,
-            Some(PathBuf::from("/home/test/.config/rustscan-ip/config.toml"))
+            Some(PathBuf::from("/home/test/.config/netward/config.toml"))
         );
     }
 
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn round_trip_toml() {
-        let dir = std::env::temp_dir().join(format!("rustscan_settings_rt_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("netward_settings_rt_{}", std::process::id()));
         cleanup(&dir);
         let path = dir.join("config.toml");
         let s = Settings {
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn file_mancante_restituisce_default_senza_messaggio() {
-        let path = std::env::temp_dir().join("rustscan_settings_mancante_config.toml");
+        let path = std::env::temp_dir().join("netward_settings_mancante_config.toml");
         let _ = std::fs::remove_file(&path);
         let (s, msg) = load_from(&path);
         assert_eq!(s, Settings::default());
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn toml_corrotto_restituisce_default_e_messaggio() {
         let dir =
-            std::env::temp_dir().join(format!("rustscan_settings_corrotto_{}", std::process::id()));
+            std::env::temp_dir().join(format!("netward_settings_corrotto_{}", std::process::id()));
         cleanup(&dir);
         std::fs::create_dir_all(&dir).ok();
         let path = dir.join("config.toml");
@@ -298,10 +298,8 @@ mod tests {
 
     #[test]
     fn toml_corrotto_su_piu_righe_messaggio_monoriga_con_numero_riga() {
-        let dir = std::env::temp_dir().join(format!(
-            "rustscan_settings_multiriga_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("netward_settings_multiriga_{}", std::process::id()));
         cleanup(&dir);
         std::fs::create_dir_all(&dir).ok();
         let path = dir.join("config.toml");
@@ -323,7 +321,7 @@ mod tests {
     #[test]
     fn toml_corrotto_con_accenti_non_panic_e_messaggio_monoriga() {
         let dir =
-            std::env::temp_dir().join(format!("rustscan_settings_accenti_{}", std::process::id()));
+            std::env::temp_dir().join(format!("netward_settings_accenti_{}", std::process::id()));
         cleanup(&dir);
         std::fs::create_dir_all(&dir).ok();
         let path = dir.join("config.toml");
@@ -346,7 +344,7 @@ mod tests {
     #[test]
     fn file_illeggibile_messaggio_monoriga() {
         let dir = std::env::temp_dir().join(format!(
-            "rustscan_settings_illeggibile_{}",
+            "netward_settings_illeggibile_{}",
             std::process::id()
         ));
         cleanup(&dir);
@@ -366,7 +364,7 @@ mod tests {
     #[test]
     fn campi_sconosciuti_vengono_ignorati() {
         let dir = std::env::temp_dir().join(format!(
-            "rustscan_settings_sconosciuti_{}",
+            "netward_settings_sconosciuti_{}",
             std::process::id()
         ));
         cleanup(&dir);
@@ -385,7 +383,7 @@ mod tests {
     #[test]
     fn campi_mancanti_usano_i_valori_predefiniti() {
         let dir =
-            std::env::temp_dir().join(format!("rustscan_settings_mancanti_{}", std::process::id()));
+            std::env::temp_dir().join(format!("netward_settings_mancanti_{}", std::process::id()));
         cleanup(&dir);
         std::fs::create_dir_all(&dir).ok();
         let path = dir.join("config.toml");
@@ -448,7 +446,7 @@ mod tests {
     #[test]
     fn save_to_non_lascia_file_temporanei() {
         let dir =
-            std::env::temp_dir().join(format!("rustscan_settings_temp_{}", std::process::id()));
+            std::env::temp_dir().join(format!("netward_settings_temp_{}", std::process::id()));
         cleanup(&dir);
         let path = dir.join("config.toml");
         let s = Settings::default();
@@ -514,7 +512,7 @@ mod tests {
     fn file_con_soli_nomi_vecchi_le_nuove_colonne_restano_nascoste() {
         // config.toml salvato prima che MAC, Vendor e Banner esistessero.
         let dir =
-            std::env::temp_dir().join(format!("rustscan_settings_vecchi_{}", std::process::id()));
+            std::env::temp_dir().join(format!("netward_settings_vecchi_{}", std::process::id()));
         cleanup(&dir);
         std::fs::create_dir_all(&dir).ok();
         let path = dir.join("config.toml");
@@ -543,7 +541,7 @@ mod tests {
     #[test]
     fn banner_visibile_se_presente_nel_file() {
         let dir =
-            std::env::temp_dir().join(format!("rustscan_settings_banner_{}", std::process::id()));
+            std::env::temp_dir().join(format!("netward_settings_banner_{}", std::process::id()));
         cleanup(&dir);
         std::fs::create_dir_all(&dir).ok();
         let path = dir.join("config.toml");
@@ -557,7 +555,7 @@ mod tests {
     #[test]
     fn round_trip_con_le_otto_colonne() {
         let dir =
-            std::env::temp_dir().join(format!("rustscan_settings_otto_{}", std::process::id()));
+            std::env::temp_dir().join(format!("netward_settings_otto_{}", std::process::id()));
         cleanup(&dir);
         let path = dir.join("config.toml");
         // Salvate in ordine non canonico: columns() deve riportarle nell'ordine

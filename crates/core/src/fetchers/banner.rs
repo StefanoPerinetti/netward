@@ -137,9 +137,7 @@ fn http_request(ip: IpAddr) -> String {
     } else {
         ip.to_string()
     };
-    format!(
-        "HEAD / HTTP/1.0\r\nHost: {host}\r\nUser-Agent: rustscan-ip\r\nConnection: close\r\n\r\n"
-    )
+    format!("HEAD / HTTP/1.0\r\nHost: {host}\r\nUser-Agent: netward\r\nConnection: close\r\n\r\n")
 }
 
 /// Modo di lettura: dove puo terminare la lettura limitata.
@@ -659,7 +657,7 @@ mod tests {
         let request = http_request(ipv4([127, 0, 0, 1]));
         assert!(request.starts_with("HEAD / HTTP/1.0\r\n"));
         assert!(request.contains("Host: 127.0.0.1\r\n"));
-        assert!(request.contains("User-Agent: rustscan-ip\r\n"));
+        assert!(request.contains("User-Agent: netward\r\n"));
         assert!(request.contains("Connection: close\r\n"));
         assert!(request.ends_with("\r\n\r\n"));
     }

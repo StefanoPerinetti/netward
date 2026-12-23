@@ -1,6 +1,6 @@
 # AGENTS.md: regole per l'AI
 
-Progetto: RustScan-IP, scanner di rete in Rust.
+Progetto: Netward, scanner di rete in Rust.
 Workspace: crates/core (libreria), crates/cli (riga di comando), crates/gui (egui).
 Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
 

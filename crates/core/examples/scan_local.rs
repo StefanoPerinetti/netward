@@ -1,4 +1,4 @@
-use rustscan_core::{
+use netward_core::{
     config::ScanConfig,
     fetcher::Fetcher,
     fetchers::{hostname::HostnameFetcher, ping::PingFetcher, ports::PortsFetcher},

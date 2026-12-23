@@ -2,10 +2,10 @@
 /// Formati accettati: porta singola ("80"), elenco ("22,80,443"),
 /// intervallo ("1-1024") e misti ("22,80,8000-8010").
 /// Restituisce le porte in ordine crescente, senza duplicati.
-/// Wrapper sottile su `rustscan_core::ports_spec::parse_ports`: la logica di
+/// Wrapper sottile su `netward_core::ports_spec::parse_ports`: la logica di
 /// parsing vive nel core, qui si converte solo l'errore in `anyhow::Error`.
 pub fn parse_ports(s: &str) -> anyhow::Result<Vec<u16>> {
-    rustscan_core::ports_spec::parse_ports(s).map_err(anyhow::Error::from)
+    netward_core::ports_spec::parse_ports(s).map_err(anyhow::Error::from)
 }
 
 #[cfg(test)]

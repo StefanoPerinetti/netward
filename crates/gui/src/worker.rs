@@ -5,7 +5,7 @@
 //! senza blocchi dal thread della UI) e richiede un repaint dopo ogni evento.
 
 use eframe::egui;
-use rustscan_core::{
+use netward_core::{
     config::ScanConfig, fetcher::Fetcher, fetchers::default_fetchers, result::ScanEvent,
     scanner::start_scan,
 };
@@ -127,7 +127,7 @@ async fn forward_events(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustscan_core::{fetcher::ScanContext, result::FetchValue, target::parse_targets};
+    use netward_core::{fetcher::ScanContext, result::FetchValue, target::parse_targets};
     use std::time::{Duration, Instant};
 
     /// Cicla `poll` fino a quando il predicato e soddisfatto o scade la
