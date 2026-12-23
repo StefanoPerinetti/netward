@@ -41,9 +41,20 @@ pub fn start_scan(
     let cancel = CancellationToken::new();
     // La concorrenza e limitata anche dal numero di file descriptor
     // disponibili: sotto il limite richiesto si riduce per evitare errori
-    // di sistema (file aperti) che darebbero risultati sbagliati.
+    // di sistema (file aperti) che darebbero risultati sbagliati. Il calcolo
+    // copre anche le sonde di rilevamento TCP: per ogni host si contano
+    // al massimo max(ports, probe_ports) connect simultanee.
     let limit = limits::current_fd_limit().unwrap_or(256);
-    let effective = limits::safe_concurrency(config.max_concurrency, limit, config.ports.len());
+    let probe_fds = if config.tcp_probe {
+        config.probe_ports.len()
+    } else {
+        0
+    };
+    let effective = limits::safe_concurrency(
+        config.max_concurrency,
+        limit,
+        config.ports.len().max(probe_fds),
+    );
     if effective < config.max_concurrency {
         tracing::warn!(
             "concorrenza ridotta da {} a {} per il limite di file aperti ({})",

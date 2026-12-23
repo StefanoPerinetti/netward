@@ -160,6 +160,49 @@ fn timeout_zero_errore_prima_della_scansione() {
         ));
 }
 
+/// --no-tcp-probe: la scansione completa e l'host compare nella tabella
+/// (anche se morto, con --show-dead); nessuna dipendenza dalla rete esterna.
+#[test]
+fn no_tcp_probe_scansione_completa() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args([
+            "127.0.0.1",
+            "-p",
+            "22",
+            "-t",
+            "500",
+            "--quiet",
+            "--no-tcp-probe",
+            "--show-dead",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("127.0.0.1"));
+}
+
+/// --probe-ports con lista vuota: argomento non valido, errore su stderr
+/// con messaggio in italiano e exit code 1, prima di qualunque scansione.
+#[test]
+fn probe_ports_vuota_errore() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args([
+            "127.0.0.1",
+            "-p",
+            "22",
+            "-t",
+            "500",
+            "--quiet",
+            "--probe-ports",
+            "",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("porte di rilevamento"))
+        .stdout(predicate::str::is_empty());
+}
+
 /// Ctrl-C durante una scansione lunga: il processo esce con codice 130 e
 /// il file di output e presente con almeno l'intestazione.
 #[cfg(unix)]

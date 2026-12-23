@@ -20,6 +20,12 @@ pub struct Args {
     /// Porte: elenco e intervalli, es. 22,80,443 oppure 1-1024.
     #[arg(short, long, default_value = "22,80,443")]
     pub ports: String,
+    /// Disattiva il rilevamento degli host vivi via sonde TCP (solo ping ICMP).
+    #[arg(long)]
+    pub no_tcp_probe: bool,
+    /// Porte usate dalle sonde di rilevamento TCP (stesso formato di --ports).
+    #[arg(long, default_value = "80,443,22,445,139,135,3389,53,8080,5900,62078")]
+    pub probe_ports: String,
     /// Timeout per operazione, in millisecondi.
     #[arg(short, long, default_value_t = 1000)]
     pub timeout: u64,

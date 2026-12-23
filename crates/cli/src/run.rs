@@ -17,6 +17,7 @@ use std::time::Instant;
 pub async fn run(args: Args) -> anyhow::Result<i32> {
     let targets = resolve_targets(&args)?;
     let ports = parse_ports(&args.ports)?;
+    let probe_ports = parse_probe_ports(&args.probe_ports)?;
     // Timeout e thread vengono validati prima di avviare la scansione:
     // valori non sensati devono fallire subito, senza perdere risultati.
     validate_numbers(args.timeout, args.threads).map_err(anyhow::Error::msg)?;
@@ -36,6 +37,8 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
         max_concurrency: args.threads,
         timeout_ms: args.timeout,
         ports,
+        tcp_probe: !args.no_tcp_probe,
+        probe_ports,
         ..ScanConfig::default()
     };
     // default_fetchers garantisce che il ping sia sempre il primo (vedi SPEC).
@@ -45,7 +48,16 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
     // tracing::warn! del core non e visibile (manca un subscriber), quindi
     // lo si riporta su stderr (soppresso con --quiet).
     let limit = limits::current_fd_limit().unwrap_or(256);
-    let effective = limits::safe_concurrency(config.max_concurrency, limit, config.ports.len());
+    let probe_fds = if config.tcp_probe {
+        config.probe_ports.len()
+    } else {
+        0
+    };
+    let effective = limits::safe_concurrency(
+        config.max_concurrency,
+        limit,
+        config.ports.len().max(probe_fds),
+    );
     if let Some(msg) = output::concurrency_warning(config.max_concurrency, effective, limit) {
         if !args.quiet {
             eprintln!("{msg}");
@@ -139,6 +151,17 @@ fn validate_numbers(timeout_ms: u64, threads: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Interpreta le porte di rilevamento TCP (--probe-ports): stesso formato di
+/// --ports, ma una lista vuota viene rifiutata con un messaggio in italiano.
+fn parse_probe_ports(spec: &str) -> anyhow::Result<Vec<u16>> {
+    let ports =
+        parse_ports(spec).map_err(|e| anyhow::anyhow!("porte di rilevamento non valide: {e}"))?;
+    if ports.is_empty() {
+        bail!("le porte di rilevamento non possono essere vuote");
+    }
+    Ok(ports)
+}
+
 /// Crea la barra di avanzamento su stderr; nascosta se `quiet` e true.
 fn build_progress(total: usize, quiet: bool) -> ProgressBar {
     let target = if quiet {
@@ -199,6 +222,8 @@ mod tests {
             target: target.map(str::to_owned),
             file: file.map(Path::to_path_buf),
             ports: "22,80,443".to_string(),
+            no_tcp_probe: false,
+            probe_ports: "80,443,22".to_string(),
             timeout: 1000,
             threads: 200,
             output: None,
@@ -278,6 +303,8 @@ mod tests {
             target: Some(target.to_string()),
             file: None,
             ports: "22,80,443".to_string(),
+            no_tcp_probe: false,
+            probe_ports: "80,443,22".to_string(),
             timeout: 500,
             threads: 4,
             output: None,
@@ -393,5 +420,35 @@ mod tests {
     fn validate_numbers_threads_zero_errore() {
         let err = validate_numbers(1000, 0).expect_err("deve fallire");
         assert_eq!(err, "i thread devono essere almeno 1");
+    }
+
+    /// Porte di rilevamento valide: interpretate come --ports.
+    #[test]
+    fn parse_probe_ports_valide() {
+        assert_eq!(parse_probe_ports("80,443").expect("valide"), vec![80, 443]);
+        assert_eq!(
+            parse_probe_ports("22,80,8000-8002").expect("valide"),
+            vec![22, 80, 8000, 8001, 8002]
+        );
+    }
+
+    /// Lista vuota: errore con messaggio in italiano.
+    #[test]
+    fn parse_probe_ports_vuota_errore() {
+        let err = parse_probe_ports("").expect_err("deve fallire");
+        assert!(
+            err.to_string().contains("porte di rilevamento"),
+            "messaggio: {err}"
+        );
+    }
+
+    /// Testo non numerico: errore con messaggio in italiano.
+    #[test]
+    fn parse_probe_ports_non_numerico_errore() {
+        let err = parse_probe_ports("abc").expect_err("deve fallire");
+        assert!(
+            err.to_string().contains("porte di rilevamento"),
+            "messaggio: {err}"
+        );
     }
 }

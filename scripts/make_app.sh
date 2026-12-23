@@ -47,6 +47,14 @@ if [[ "$FOUND_NOTICES" -eq 0 ]]; then
   echo "avviso: THIRD-PARTY-LICENSES(.html) non trovato (task T5.6c)" >&2
 fi
 
+# Testi di licenza che non arrivano via cargo-about (es. Ubuntu Font Licence)
+if [[ -d licenses ]]; then
+  mkdir -p "$APP/Contents/Resources/licenses"
+  cp licenses/* "$APP/Contents/Resources/licenses/"
+else
+  echo "avviso: cartella licenses/ non trovata (UFL-1.0.txt)" >&2
+fi
+
 ICON_KEY=""
 if [[ -f assets/icon.png ]]; then
   echo "== icona da assets/icon.png"
@@ -83,8 +91,16 @@ cat > "$APP/Contents/Info.plist" << PLIST
 PLIST
 plutil -lint "$APP/Contents/Info.plist"
 
-echo "== firma ad-hoc"
-codesign --force --deep --sign - "$APP"
+# Firma: ad-hoc di default. Con SIGN_IDENTITY="Apple Development: ..." (o un
+# Developer ID Application) si firma con quell'identita e hardened runtime.
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  echo "== firma ad-hoc"
+  codesign --force --deep --sign - "$APP"
+else
+  echo "== firma con: $SIGN_IDENTITY"
+  codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$APP"
+fi
 codesign --verify --deep --strict "$APP"
 
 ZIP="dist/Netward-${VERSION}-macos-$(uname -m).zip"
