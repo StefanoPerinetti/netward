@@ -219,3 +219,4 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
       cio che fallisce. Punti noti: MAC letto con `/usr/sbin/arp` (solo macOS),
       ping ICMP con socket DGRAM (Linux richiede `ping_group_range`, Windows
       non lo ha in questa forma). Poi workflow di release con i binari
+      Nota: T6.10a fatto: `rlimit` solo su Unix.

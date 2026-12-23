@@ -32,21 +32,39 @@ pub fn is_resource_exhausted(e: &std::io::Error) -> bool {
 
 /// Limite soft attuale di file descriptor del processo (RLIMIT_NOFILE).
 /// `None` se il valore non e determinabile (piattaforma non supportata o
-/// syscall fallita). Non va mai in panic.
+/// syscall fallita). Su piattaforme non Unix il limite non e determinabile:
+/// si ritorna sempre `None`. Non va mai in panic.
+#[cfg(unix)]
 pub fn current_fd_limit() -> Option<u64> {
     rlimit::Resource::NOFILE.get_soft().ok()
+}
+
+/// Limite soft attuale di file descriptor del processo. Su piattaforme non
+/// Unix il limite non e determinabile: si ritorna sempre `None`.
+#[cfg(not(unix))]
+pub fn current_fd_limit() -> Option<u64> {
+    None
 }
 
 /// Prova ad alzare il limite soft dei file descriptor fino al massimo
 /// consentito, con tetto di [`FD_LIMIT_CEILING`]. Ritorna il limite soft
 /// risultante, `None` solo se non determinabile. Un fallimento non e un
 /// errore fatale: in tal caso si ritenta la sola lettura del limite
-/// attuale. Non va mai in panic.
+/// attuale. Non va mai in panic. Su piattaforme non Unix il limite non e
+/// determinabile ne alzabile: si ritorna sempre `None`.
+#[cfg(unix)]
 pub fn raise_fd_limit() -> Option<u64> {
     match rlimit::increase_nofile_limit(FD_LIMIT_CEILING) {
         Ok(limit) => Some(limit),
         Err(_) => current_fd_limit(),
     }
+}
+
+/// Prova ad alzare il limite soft dei file descriptor. Su piattaforme non
+/// Unix il limite non e determinabile ne alzabile: si ritorna sempre `None`.
+#[cfg(not(unix))]
+pub fn raise_fd_limit() -> Option<u64> {
+    None
 }
 
 /// Calcola quante host possono essere scansionate in parallelo senza
@@ -113,6 +131,7 @@ mod tests {
         )));
     }
 
+    #[cfg(unix)]
     #[test]
     fn raise_fd_limit_non_decresce_il_limite() {
         let before = current_fd_limit();
@@ -138,5 +157,15 @@ mod tests {
         assert_eq!(safe_concurrency(200, 50, 3), 1);
         // Richiesta nulla: il minimo e 1.
         assert_eq!(safe_concurrency(0, 256, 3), 1);
+    }
+
+    /// Su piattaforme non Unix il limite di file descriptor non e
+    /// determinabile ne alzabile: entrambe le funzioni devono restituire
+    /// `None` senza panic.
+    #[cfg(not(unix))]
+    #[test]
+    fn limiti_di_file_non_determinabili_su_piattaforme_non_unix() {
+        assert_eq!(current_fd_limit(), None);
+        assert_eq!(raise_fd_limit(), None);
     }
 }
