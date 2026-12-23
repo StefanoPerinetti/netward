@@ -167,7 +167,7 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
       `Netward`; User-Agent del banner `netward`); script a mano, commit a parte
       prima di README e bundle `.app`
 - [x] T5.6a README in inglese (`README.md`) e in italiano (`README-it.md`)
-- [ ] T5.6 Documentazione (README, uso, limiti) e licenza (GPL-3.0-or-later,
+- [x] T5.6 Documentazione (README, uso, limiti) e licenza (GPL-3.0-or-later,
       da confermare; file LICENSE dal sito GNU)
       (da dichiarare: il banner invia una richiesta HEAD alle porte HTTP,
       visibile nei log degli host; uso solo su reti proprie o autorizzate)
@@ -211,3 +211,11 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
       porte aperte); opzione per scegliere il metodo
 - [ ] T6.8 Interfaccia e messaggi anche in inglese (scelta in base alla lingua del
       sistema o a un'opzione); oggi GUI e messaggi della CLI sono solo in italiano
+- [ ] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux
+      accesskit (accessibilita D-Bus) e permette di rimuovere da `deny.toml`
+      le eccezioni RUSTSEC-2026-0194 e RUSTSEC-2026-0195
+- [ ] T6.10 Windows e Linux: oggi lo sviluppo e le prove sono solo su macOS. La
+      CI (`.github/workflows/ci.yml`) compila e prova i tre sistemi: correggere
+      cio che fallisce. Punti noti: MAC letto con `/usr/sbin/arp` (solo macOS),
+      ping ICMP con socket DGRAM (Linux richiede `ping_group_range`, Windows
+      non lo ha in questa forma). Poi workflow di release con i binari
