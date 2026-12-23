@@ -89,6 +89,17 @@ Task per il modello:
          (`arp -an | netward --arp-stdin ...`): i processi Apple lanciati da
          Terminale vedono la tabella, il nostro programma la riceve da stdin;
       D) MAC da NetBIOS node status (vedi T6.1) per gli host che rispondono.
+      Verificato il 23/12/2026 su macOS 27.3: dallo shell la tabella ARP ha 10-11
+      voci complete; dal nostro binario `arp -an` (diretto o tramite xargs,
+      time, python3 di Apple) restituisce una tabella VUOTA: la restrizione si
+      eredita lungo tutto l'albero dei processi. Un genitore con Developer ID
+      la vede (Visual Studio Code: 11 voci; il Java incluso in Angry IP Scanner,
+      firmato BellSoft, mostra i MAC). Non bastano firma ad-hoc, certificato
+      auto-firmato ne "Apple Development" gratuito: sembra servire l'identita di
+      distribuzione (Developer ID, 99 USD l'anno), non verificato. Non si prova
+      ad aggirare la protezione. Nota: i MAC di molti telefoni sono privati
+      (secondo carattere 2, 6, a, e): il produttore non si ricava; `arp` stampa
+      ottetti senza zero iniziale (`24:77:3:65:85:e4`).
 - [x] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il
       socket con `std::io::Read`
 - [x] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
@@ -206,9 +217,23 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
 - [ ] T6.5 Banner HTTPS: serve una libreria TLS; verificare se esiste un backend
       in Rust puro, altrimenti dichiarare il limite nel README. Prima T4.8
 - [ ] T6.6 Decisione su T4.2-bis (MAC su macOS 27) con i risultati di T6.1
-- [ ] T6.7 Rilevamento: se il ping ICMP non risponde, provare una connessione TCP
-      sulle porte scelte (host che filtrano il ping oggi risultano morti anche con
-      porte aperte); opzione per scegliere il metodo
+- [ ] T6.7 Rilevamento completo (priorita del programma: elenco degli host vivi
+      il piu completo possibile, per chi verifica gli IP liberi). Parti fatte:
+      T6.7a (sonde TCP) e T6.7b (tentativi ripetuti); manca T6.7c (opzioni nelle
+      preferenze della GUI, README e SPEC). Misure del 23/12/2026 su una /24 con
+      dispositivi Apple, un PC Windows e una TV: Netward 3-4 host, Angry IP
+      Scanner 8. Causa trovata con tcpdump: PC (.22) e TV (.48) scartano ICMP e
+      TCP ma rispondono all'ARP (`Reply 192.168.1.22 is-at ...` dopo 21 ms);
+      Angry IP Scanner li considera vivi (il suo "ping" e un SYN alla porta 7 con
+      ritrasmissioni a 1 s; il primo pacchetto verso un host non ancora risolto
+      si perde spesso, da cui i tempi di ~1000 ms). Soluzione: T6.11 (tabella ARP
+      come segnale di host presente). `connect` non distingue un IP libero da uno
+      che tace (timeout dopo 75 s), il ping di sistema non risponde a quei
+      dispositivi, meno thread non cambia i risultati
+- [x] T6.7a Rilevamento TCP attivo di default: ping ICMP e sonde TCP su
+      `probe_ports` in parallelo (nuovi campi `tcp_probe` e `probe_ports` in
+      `ScanConfig`, con default serde per le configurazioni vecchie); opzioni
+      CLI `--no-tcp-probe` e `--probe-ports`
 - [x] T6.7b Tentativi ripetuti del rilevamento per gli host in standby:
       `retries` (default 2) e `retry_timeout_ms` (default 3000) in `ScanConfig`;
       `PingFetcher` ritenta solo gli host rimasti senza risposta, con finestra
@@ -217,6 +242,23 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
       `--retries` e `--retry-timeout`
 - [ ] T6.8 Interfaccia e messaggi anche in inglese (scelta in base alla lingua del
       sistema o a un'opzione); oggi GUI e messaggi della CLI sono solo in italiano
+- [ ] T6.11 (PRIORITA, vedi T6.7) La tabella ARP come segnale di "host presente":
+      un IP con voce completa e un indirizzo occupato anche se ICMP e TCP sono
+      scartati (PC Windows, TV, telefoni in standby); e anche il segnale giusto
+      per chi cerca gli IP liberi
+  - [ ] T6.11a `fetchers/arp_table.rs`: parser (BSD `arp -an` con ottetti senza
+        zero iniziale e `(incomplete)`, Linux `/proc/net/arp`) e lettura della
+        tabella per piattaforma, con test; nessun uso ancora
+  - [ ] T6.11b Integrazione in `PingFetcher`: dopo ogni tentativo senza risposta
+        si controlla la tabella (istantanea condivisa e rinnovata al massimo ogni
+        ~500 ms); voce completa = Alive; tabella vuota o illeggibile (macOS 27 senza
+        Developer ID) = funzione disattivata senza errori; opzione `arp_detect`
+        (default attiva) e `--no-arp`; limite: una voce vecchia puo far risultare
+        vivo un host appena scomparso
+  - [ ] T6.11c Adozione della tabella condivisa nel fetcher MAC (T5.2) e parser per
+        Windows (`arp -a`)
+  - [ ] T6.11d (opzionale) `--arp-stdin` per macOS 27: tabella fornita dall'utente
+        con `arp -an` lanciato dal Terminale
 - [ ] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux
       accesskit (accessibilita D-Bus) e permette di rimuovere da `deny.toml`
       le eccezioni RUSTSEC-2026-0194 e RUSTSEC-2026-0195
