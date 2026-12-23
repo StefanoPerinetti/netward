@@ -83,7 +83,8 @@ Netward considers a host alive if it answers an ICMP ping (without administrator
 
 - **Detection relies on ping.** A host that does not answer ping, for example because of a firewall, is reported as dead even if it has open ports. On Wi-Fi many phones answer late or not at all: try `-t 2000`. The number of hosts found may vary from one scan to the next.
 - **IPv4 only.**
-- **MAC address and vendor on macOS 27.** Apple restricts reading other hosts' MAC addresses to programs holding a special entitlement. Netward does not have it, so the MAC and Vendor columns stay empty on that version (the command line hides them when empty). On other systems MAC lookup has not been verified.
+- **Local network permission (macOS).** The first time you scan from the app, macOS asks whether Netward may access the local network. Allow it, or scans will find nothing (you can change it later in System Settings > Privacy & Security > Local Network).
+- **MAC address and vendor on macOS 27.** Apple restricts reading other hosts' MAC addresses to programs holding a special entitlement. Netward does not have it, so the MAC and Vendor columns stay empty on that version, even after allowing local network access (the command line hides them when empty). On other systems MAC lookup has not been verified.
 - **Banners:** plain HTTP and services that speak first (SSH, FTP, SMTP...). HTTPS ports are not probed.
 - **Scan time is dominated by the timeouts of hosts that do not answer.** A `/16` with a 1-second timeout and 200 hosts in parallel takes about five and a half minutes.
 - **Open-file limit.** Netward raises the process limit up to 10240 and lowers its concurrency automatically if that is not enough, warning you. On a large network with a low limit the scan will be slower, but the results remain correct.

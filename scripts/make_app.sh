@@ -2,7 +2,8 @@
 # Crea dist/Netward.app (bundle macOS) e un archivio .zip, con firma ad-hoc.
 #
 # Uso:
-#   BUNDLE_ID=io.github.tuoutente.netward ./scripts/make_app.sh
+#   ./scripts/make_app.sh
+# (facoltativo: BUNDLE_ID=altro.identificatore ./scripts/make_app.sh)
 #
 # Facoltativo: se esiste assets/icon.png (quadrata, 1024x1024) diventa l'icona.
 set -euo pipefail
@@ -14,12 +15,9 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-BUNDLE_ID="${BUNDLE_ID:-}"
-if [[ -z "$BUNDLE_ID" ]]; then
-  echo "errore: imposta BUNDLE_ID, per esempio:" >&2
-  echo "  BUNDLE_ID=io.github.tuoutente.netward $0" >&2
-  exit 1
-fi
+# Identificatore del bundle: non cambiarlo dopo la prima distribuzione (i permessi
+# di macOS sono legati a questo valore). Si puo sovrascrivere con BUNDLE_ID=...
+BUNDLE_ID="${BUNDLE_ID:-io.github.stefanoperinetti.netward}"
 
 VERSION="$(grep -m1 '^version = ' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
 APP="dist/Netward.app"
@@ -35,7 +33,8 @@ fi
 echo "== creazione del bundle"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/netward-gui"
+# L'eseguibile si chiama come l'app: macOS ne ricava il nome nel menu e nel Monitor Attivita
+cp "$BIN" "$APP/Contents/MacOS/Netward"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 if [[ -f THIRD-PARTY-LICENSES ]]; then
   cp THIRD-PARTY-LICENSES "$APP/Contents/Resources/THIRD-PARTY-LICENSES"
@@ -64,7 +63,7 @@ cat > "$APP/Contents/Info.plist" << PLIST
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleName</key><string>Netward</string>
   <key>CFBundleDisplayName</key><string>Netward</string>
-  <key>CFBundleExecutable</key><string>netward-gui</string>
+  <key>CFBundleExecutable</key><string>Netward</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>

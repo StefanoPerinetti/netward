@@ -77,8 +77,14 @@ Task per il modello:
       mentre gli stessi comandi sotto Python (programma Apple) la vedono. Mac di
       sviluppo: macOS 27.3 (build 26C62). Opzioni:
       A) accettare che il MAC sia "se disponibile" (macOS <= 26, altri sistemi);
-      B) bundle .app firmato con l'entitlement (richiede un account Apple Developer
-         e il profilo; da verificare i requisiti);
+      B) bundle .app firmato con l'entitlement (Apple: disponibile a tutti gli
+         sviluppatori, capability "Network Topology Observation" in Xcode 27;
+         restricted, quindi serve un profilo di provisioning incorporato nel
+         bundle; per distribuire fuori dall'App Store serve Developer ID). Verificato
+         il 23/12/2026: con firma ad-hoc e permesso "Rete locale" concesso i MAC
+         restano vuoti. La lettura in-process (sysctl NET_RT_FLAGS_PRIV) richiederebbe
+         un unsafe o una dipendenza; non e noto se `arp` figlio del processo con
+         l'entitlement veda la tabella;
       C) importare l'output di `arp -an` lanciato dall'utente in Terminale
          (`arp -an | netward --arp-stdin ...`): i processi Apple lanciati da
          Terminale vedono la tabella, il nostro programma la riceve da stdin;
