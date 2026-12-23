@@ -209,6 +209,12 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
 - [ ] T6.7 Rilevamento: se il ping ICMP non risponde, provare una connessione TCP
       sulle porte scelte (host che filtrano il ping oggi risultano morti anche con
       porte aperte); opzione per scegliere il metodo
+- [x] T6.7b Tentativi ripetuti del rilevamento per gli host in standby:
+      `retries` (default 2) e `retry_timeout_ms` (default 3000) in `ScanConfig`;
+      `PingFetcher` ritenta solo gli host rimasti senza risposta, con finestra
+      piu larga per i tentativi extra (misure: iPhone/Watch in standby
+      rispondono in modo intermittente con ~2 s di ritardo); opzioni CLI
+      `--retries` e `--retry-timeout`
 - [ ] T6.8 Interfaccia e messaggi anche in inglese (scelta in base alla lingua del
       sistema o a un'opzione); oggi GUI e messaggi della CLI sono solo in italiano
 - [ ] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux

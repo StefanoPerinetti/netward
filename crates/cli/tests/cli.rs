@@ -231,3 +231,50 @@ fn ctrl_c_esce_con_codice_130_e_salva_il_file() {
         "intestazione CSV: {content}"
     );
 }
+
+/// --retries 0: tentativi extra disattivati, la scansione di 127.0.0.1
+/// completa e l'host compare nella tabella. Nessuna rete esterna.
+#[test]
+fn retries_zero_scansione_completa() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["127.0.0.1", "-p", "80", "--retries", "0", "--quiet"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("127.0.0.1"));
+}
+
+/// --retry-timeout 0: argomento non valido, errore su stderr con messaggio
+/// in italiano e exit code 1, prima di qualunque scansione.
+#[test]
+fn retry_timeout_zero_errore() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["127.0.0.1", "-p", "80", "--retry-timeout", "0", "--quiet"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("tentativi extra"))
+        .stdout(predicate::str::is_empty());
+}
+
+/// --retries 1 --retry-timeout 200 su 127.0.0.1 -p 80: la scansione
+/// completa (l'host risponde subito, i tentativi extra non servono).
+/// Nessuna dipendenza dalla rete esterna.
+#[test]
+fn retries_uno_retry_timeout_200_scansione_completa() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args([
+            "127.0.0.1",
+            "-p",
+            "80",
+            "--retries",
+            "1",
+            "--retry-timeout",
+            "200",
+            "--quiet",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("127.0.0.1"));
+}

@@ -26,6 +26,14 @@ pub struct Args {
     /// Porte usate dalle sonde di rilevamento TCP (stesso formato di --ports).
     #[arg(long, default_value = "80,443,22,445,139,135,3389,53,8080,5900,62078")]
     pub probe_ports: String,
+    /// Tentativi extra di rilevamento per gli host che non rispondono
+    /// (0 per disattivarli). I dispositivi in standby rispondono in modo
+    /// intermittente con un ritardo di circa 2 secondi.
+    #[arg(long, default_value_t = 2)]
+    pub retries: u32,
+    /// Finestra di ogni tentativo extra, in millisecondi.
+    #[arg(long, default_value_t = 3000)]
+    pub retry_timeout: u64,
     /// Timeout per operazione, in millisecondi.
     #[arg(short, long, default_value_t = 1000)]
     pub timeout: u64,

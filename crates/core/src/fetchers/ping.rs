@@ -1,4 +1,5 @@
 use crate::{
+    config::ScanConfig,
     fetcher::{Fetcher, ScanContext},
     limits,
     result::FetchValue,
@@ -31,20 +32,71 @@ impl Fetcher for PingFetcher {
     /// Restituisce Alive o Dead, oppure Error se le risorse di sistema sono
     /// esaurite (risultato non affidabile); mai panic. Gli indirizzi non
     /// IPv4 sono Considerati morti perche l'MVP supporta solo IPv4 (vedi SPEC).
+    ///
+    /// Gli host che non rispondono al primo tentativo vengono ritentati fino
+    /// a `retries` volte con una finestra piu larga (`retry_timeout_ms`):
+    /// i dispositivi in standby rispondono in modo intermittente con un
+    /// ritardo di circa 2 secondi. Il primo tentativo usa `timeout_ms`, gli
+    /// extra `max(retry_timeout_ms, timeout_ms)`. Ci si ferma al primo
+    /// Alive (vivo) o al primo Error (risorse esaurite: niente ritentativi);
+    /// Dead porta al tentativo successivo. Alla cancellazione del token si
+    /// ritorna Dead subito, anche tra due tentativi.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let IpAddr::V4(ipv4) = ip else {
             return FetchValue::Dead;
         };
-        if ctx.config.tcp_probe {
-            return fetch_parallel(ipv4, ctx).await;
-        }
-        match icmp_probe(ipv4, ctx).await {
-            ProbeOutcome::Alive(rtt_ms) => FetchValue::Alive { rtt_ms },
-            ProbeOutcome::TimedOut => FetchValue::Dead,
-            ProbeOutcome::SocketUnavailable => tcp_fallback(ipv4, ctx).await,
-            ProbeOutcome::ResourceExhausted => {
-                FetchValue::Error("risorse di sistema esaurite".to_string())
+        let mut attempt = 0;
+        loop {
+            // Cancellazione gia richiesta: non si avviano altri tentativi.
+            if ctx.cancel.is_cancelled() {
+                return FetchValue::Dead;
             }
+            let timeout = Duration::from_millis(attempt_timeout(attempt, &ctx.config).max(1));
+            // Il select sul token copre anche la pausa tra due tentativi:
+            // alla cancellazione si ritorna Dead senza attendere la finestra.
+            let value = tokio::select! {
+                value = probe_once(ipv4, ctx, timeout) => value,
+                _ = ctx.cancel.cancelled() => return FetchValue::Dead,
+            };
+            match value {
+                // Alive ed Error terminano il ciclo: su risorse esaurite
+                // (Error) non si ritenta. Dead porta al tentativo successivo.
+                FetchValue::Dead => {}
+                other => return other,
+            }
+            if attempt >= ctx.config.retries {
+                return FetchValue::Dead;
+            }
+            attempt += 1;
+        }
+    }
+}
+
+/// Finestra temporale del tentativo indicato: il primo tentativo (attempt 0)
+/// usa `timeout_ms`, i tentativi extra usano `retry_timeout_ms`, mai piu
+/// stretti di `timeout_ms`. Funzione pura, testabile.
+fn attempt_timeout(attempt: u32, cfg: &ScanConfig) -> u64 {
+    if attempt == 0 {
+        cfg.timeout_ms
+    } else {
+        cfg.retry_timeout_ms.max(cfg.timeout_ms)
+    }
+}
+
+/// Un singolo tentativo di rilevamento con la finestra indicata: ping ICMP e
+/// sonde TCP in parallelo (se `tcp_probe` e attivo), oppure ICMP con fallback
+/// TCP sulle porte configurate. Restituisce lo stesso FetchValue che il
+/// fetcher restituiva prima dei tentativi ripetuti.
+async fn probe_once(ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> FetchValue {
+    if ctx.config.tcp_probe {
+        return fetch_parallel(ipv4, ctx, timeout).await;
+    }
+    match icmp_probe(ipv4, ctx, timeout).await {
+        ProbeOutcome::Alive(rtt_ms) => FetchValue::Alive { rtt_ms },
+        ProbeOutcome::TimedOut => FetchValue::Dead,
+        ProbeOutcome::SocketUnavailable => tcp_fallback(ipv4, ctx, timeout).await,
+        ProbeOutcome::ResourceExhausted => {
+            FetchValue::Error("risorse di sistema esaurite".to_string())
         }
     }
 }
@@ -53,9 +105,9 @@ impl Fetcher for PingFetcher {
 /// dei due riporta Alive (prendendo il suo rtt), altrimenti si attende la
 /// fine di entrambi. Rispetta ctx.cancel: alla cancellazione entrambe le
 /// sonde terminano subito e il risultato e Dead.
-async fn fetch_parallel(ipv4: Ipv4Addr, ctx: &ScanContext) -> FetchValue {
-    let icmp_fut = icmp_probe(ipv4, ctx);
-    let tcp_fut = tcp_probe(ipv4, ctx);
+async fn fetch_parallel(ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> FetchValue {
+    let icmp_fut = icmp_probe(ipv4, ctx, timeout);
+    let tcp_fut = tcp_probe(ipv4, ctx, timeout);
     tokio::pin!(icmp_fut, tcp_fut);
     let mut icmp: Option<ProbeOutcome> = None;
     let mut tcp: Option<TcpProbeOutcome> = None;
@@ -115,16 +167,15 @@ enum TcpProbeResult {
 }
 
 /// Sonde TCP: una connect per ogni porta di `probe_ports`, tutte insieme
-/// (JoinSet), ciascuna con timeout `timeout_ms`. Una connessione riuscita o
+/// (JoinSet), ciascuna con il timeout indicato. Una connessione riuscita o
 /// rifiutata ("connection refused") indica un host vivo: alla prima risposta
 /// le sonde rimanenti vengono interrotte. Rispetta ctx.cancel e non va mai
 /// in panic.
-async fn tcp_probe(ipv4: Ipv4Addr, ctx: &ScanContext) -> TcpProbeOutcome {
+async fn tcp_probe(ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> TcpProbeOutcome {
     // Cancellazione gia richiesta: non si avviano sonde.
     if ctx.cancel.is_cancelled() {
         return TcpProbeOutcome::default();
     }
-    let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
     let mut set: JoinSet<TcpProbeResult> = JoinSet::new();
     for port in &ctx.config.probe_ports {
         set.spawn(probe_port(ipv4, *port, timeout));
@@ -170,10 +221,10 @@ async fn probe_port(ipv4: Ipv4Addr, port: u16, timeout: Duration) -> TcpProbeRes
     }
 }
 
-/// Prova ICMP dentro spawn_blocking (syscall bloccanti), con rispetto del
-/// CancellationToken: alla cancellazione si ritorna subito TimedOut.
-async fn icmp_probe(ipv4: Ipv4Addr, ctx: &ScanContext) -> ProbeOutcome {
-    let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
+/// Prova ICMP dentro spawn_blocking (syscall bloccanti), con il timeout
+/// indicato e rispetto del CancellationToken: alla cancellazione si ritorna
+/// subito TimedOut.
+async fn icmp_probe(ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> ProbeOutcome {
     let cancel = ctx.cancel.clone();
     let probe = tokio::task::spawn_blocking(move || icmp::icmp_ping(ipv4, timeout));
     tokio::select! {
@@ -184,11 +235,10 @@ async fn icmp_probe(ipv4: Ipv4Addr, ctx: &ScanContext) -> ProbeOutcome {
 
 /// Fallback TCP: tenta la connect sulle porte configurate. Una connessione
 /// riuscita o rifiutata ("connection refused") indica un host vivo; ogni
-/// tentativo rispetta timeout_ms e il CancellationToken. Se la connect
-/// fallisce per file descriptor esauriti il risultato non e affidabile:
-/// si ritorna Error invece di Dead.
-async fn tcp_fallback(ipv4: Ipv4Addr, ctx: &ScanContext) -> FetchValue {
-    let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
+/// tentativo rispetta il timeout indicato e il CancellationToken. Se la
+/// connect fallisce per file descriptor esauriti il risultato non e
+/// affidabile: si ritorna Error invece di Dead.
+async fn tcp_fallback(ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> FetchValue {
     for port in &ctx.config.ports {
         let start = Instant::now();
         let connecting =
@@ -272,7 +322,20 @@ mod tests {
     #[tokio::test]
     async fn host_non_instradabile_morte_entro_timeout() {
         // 192.0.2.0/24: blocco di documentazione, non instradabile (RFC 5737).
-        let ctx = context(300, vec![7]);
+        // retries: 0 perche il test fissa il comportamento a singolo
+        // tentativo (quello di prima dei tentativi ripetuti di T6.7b); con i
+        // default (retries: 2) la morte richiede fino a timeout + 2 x
+        // retry_timeout. Il comportamento con i default e coperto dai test
+        // retries_zero/retries_uno in fondo al modulo.
+        let ctx = ScanContext {
+            config: ScanConfig {
+                timeout_ms: 300,
+                ports: vec![7],
+                retries: 0,
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        };
         let start = Instant::now();
         let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
@@ -303,7 +366,7 @@ mod tests {
     async fn fallback_tcp_rifiuto_connessione_conta_come_vivo() {
         // Su 127.0.0.1:7 nessuno ascolta: "connection refused" = host vivo.
         let ctx = context(1000, vec![7]);
-        let value = tcp_fallback(Ipv4Addr::LOCALHOST, &ctx).await;
+        let value = tcp_fallback(Ipv4Addr::LOCALHOST, &ctx, Duration::from_millis(1000)).await;
         assert!(matches!(value, FetchValue::Alive { .. }));
     }
 
@@ -330,7 +393,7 @@ mod tests {
             port
         };
         let ctx = context_with_probe(1000, vec![7], true, vec![port]);
-        let outcome = tcp_probe(Ipv4Addr::LOCALHOST, &ctx).await;
+        let outcome = tcp_probe(Ipv4Addr::LOCALHOST, &ctx, Duration::from_millis(1000)).await;
         assert!(
             outcome.alive.is_some(),
             "connessione rifiutata deve contare come vivo"
@@ -338,10 +401,22 @@ mod tests {
     }
 
     /// c. Host non instradabile (192.0.2.1, RFC 5737) con tcp_probe attivo:
-    /// ICMP e sonde TCP non rispondono, morte entro il timeout.
+    /// ICMP e sonde TCP non rispondono, morte entro il timeout. retries: 0
+    /// perche il test fissa il comportamento a singolo tentativo (vedi il
+    /// commento in host_non_instradabile_morte_entro_timeout).
     #[tokio::test]
     async fn host_non_instradabile_con_tcp_probe_morte_entro_timeout() {
-        let ctx = context_with_probe(300, vec![7], true, ScanConfig::default().probe_ports);
+        let ctx = ScanContext {
+            config: ScanConfig {
+                timeout_ms: 300,
+                ports: vec![7],
+                tcp_probe: true,
+                probe_ports: ScanConfig::default().probe_ports,
+                retries: 0,
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        };
         let start = Instant::now();
         let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
@@ -370,6 +445,92 @@ mod tests {
         assert!(
             start.elapsed() < Duration::from_secs(1),
             "la cancellazione deve terminare subito"
+        );
+    }
+
+    // ---- Tentativi ripetuti per gli host in standby ----
+
+    /// Contesto con i campi dei tentativi extra impostati esplicitamente.
+    fn context_retries(timeout_ms: u64, retries: u32, retry_timeout_ms: u64) -> ScanContext {
+        ScanContext {
+            config: ScanConfig {
+                timeout_ms,
+                retries,
+                retry_timeout_ms,
+                ports: vec![7],
+                probe_ports: vec![80],
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// attempt_timeout: il primo tentativo usa timeout_ms, i tentativi extra
+    /// usano retry_timeout_ms (mai piu stretti di timeout_ms).
+    #[test]
+    fn attempt_timeout_regola() {
+        let cfg = ScanConfig::default();
+        assert_eq!(attempt_timeout(0, &cfg), cfg.timeout_ms, "primo tentativo");
+        assert_eq!(attempt_timeout(1, &cfg), 3000, "primo tentativo extra");
+        assert_eq!(attempt_timeout(2, &cfg), 3000, "secondo tentativo extra");
+        // Finestra extra piu stretta del timeout: non viene ridotta.
+        let cfg = ScanConfig {
+            timeout_ms: 5000,
+            retry_timeout_ms: 1000,
+            ..ScanConfig::default()
+        };
+        assert_eq!(attempt_timeout(1, &cfg), 5000);
+    }
+
+    /// retries = 0: comportamento identico a prima, un solo tentativo.
+    /// 192.0.2.1 (RFC 5737) con timeout 200 ms: Dead entro 1 s.
+    #[tokio::test]
+    async fn retries_zero_comportamento_invariato() {
+        let ctx = context_retries(200, 0, 3000);
+        let start = Instant::now();
+        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Dead);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "un solo tentativo: deve terminare subito dopo il timeout"
+        );
+    }
+
+    /// retries = 1, timeout 100, retry_timeout 300: i due tentativi si
+    /// susseguono (circa 400 ms in tutto) e in ogni caso si termina entro 2 s.
+    #[tokio::test]
+    async fn retries_uno_tentativo_extra_piu_largo() {
+        let ctx = context_retries(100, 1, 300);
+        let start = Instant::now();
+        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Dead);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(250),
+            "il tentativo extra deve essere eseguito: {elapsed:?}"
+        );
+        assert!(elapsed < Duration::from_secs(2), "entro 2 s: {elapsed:?}");
+    }
+
+    /// Cancellazione durante il secondo tentativo (finestra larga): Dead
+    /// subito, senza attendere la fine della finestra.
+    #[tokio::test]
+    async fn cancellazione_durante_secondo_tentativo_morte_subito() {
+        let ctx = context_retries(100, 1, 5000);
+        let cancel = ctx.cancel.clone();
+        tokio::spawn(async move {
+            // Il primo tentativo (100 ms) e gia finito: la cancellazione
+            // arriva durante il secondo, la cui finestra dura 5 s.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            cancel.cancel();
+        });
+        let start = Instant::now();
+        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Dead);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "la cancellazione deve terminare subito: {:?}",
+            start.elapsed()
         );
     }
 }

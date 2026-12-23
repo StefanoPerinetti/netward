@@ -21,6 +21,7 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
     // Timeout e thread vengono validati prima di avviare la scansione:
     // valori non sensati devono fallire subito, senza perdere risultati.
     validate_numbers(args.timeout, args.threads).map_err(anyhow::Error::msg)?;
+    validate_retry_timeout(args.retry_timeout).map_err(anyhow::Error::msg)?;
     // Il formato di export viene risolto prima di avviare la scansione:
     // estensione sconosciuta e nessun --format devono fallire subito.
     let export_format = match &args.output {
@@ -39,6 +40,8 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
         ports,
         tcp_probe: !args.no_tcp_probe,
         probe_ports,
+        retries: args.retries,
+        retry_timeout_ms: args.retry_timeout,
         ..ScanConfig::default()
     };
     // default_fetchers garantisce che il ping sia sempre il primo (vedi SPEC).
@@ -151,6 +154,15 @@ fn validate_numbers(timeout_ms: u64, threads: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Valida la finestra dei tentativi extra (--retry-timeout): 0 viene
+/// rifiutato con un messaggio in italiano, prima di avviare la scansione.
+fn validate_retry_timeout(retry_timeout_ms: u64) -> Result<(), String> {
+    if retry_timeout_ms < 1 {
+        return Err("il timeout dei tentativi extra deve essere almeno 1 ms".to_string());
+    }
+    Ok(())
+}
+
 /// Interpreta le porte di rilevamento TCP (--probe-ports): stesso formato di
 /// --ports, ma una lista vuota viene rifiutata con un messaggio in italiano.
 fn parse_probe_ports(spec: &str) -> anyhow::Result<Vec<u16>> {
@@ -224,6 +236,8 @@ mod tests {
             ports: "22,80,443".to_string(),
             no_tcp_probe: false,
             probe_ports: "80,443,22".to_string(),
+            retries: 2,
+            retry_timeout: 3000,
             timeout: 1000,
             threads: 200,
             output: None,
@@ -305,6 +319,8 @@ mod tests {
             ports: "22,80,443".to_string(),
             no_tcp_probe: false,
             probe_ports: "80,443,22".to_string(),
+            retries: 2,
+            retry_timeout: 3000,
             timeout: 500,
             threads: 4,
             output: None,
@@ -420,6 +436,23 @@ mod tests {
     fn validate_numbers_threads_zero_errore() {
         let err = validate_numbers(1000, 0).expect_err("deve fallire");
         assert_eq!(err, "i thread devono essere almeno 1");
+    }
+
+    /// Finestra dei tentativi extra valida: nessun errore.
+    #[test]
+    fn validate_retry_timeout_valori_validi() {
+        assert!(validate_retry_timeout(1).is_ok());
+        assert!(validate_retry_timeout(3000).is_ok());
+    }
+
+    /// Finestra dei tentativi extra pari a 0: errore con il messaggio previsto.
+    #[test]
+    fn validate_retry_timeout_zero_errore() {
+        let err = validate_retry_timeout(0).expect_err("deve fallire");
+        assert_eq!(
+            err,
+            "il timeout dei tentativi extra deve essere almeno 1 ms"
+        );
     }
 
     /// Porte di rilevamento valide: interpretate come --ports.
