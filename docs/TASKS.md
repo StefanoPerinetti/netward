@@ -246,7 +246,7 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
       un IP con voce completa e un indirizzo occupato anche se ICMP e TCP sono
       scartati (PC Windows, TV, telefoni in standby); e anche il segnale giusto
       per chi cerca gli IP liberi
-  - [ ] T6.11a `fetchers/arp_table.rs`: parser (BSD `arp -an` con ottetti senza
+  - [x] T6.11a `fetchers/arp_table.rs`: parser (BSD `arp -an` con ottetti senza
         zero iniziale e `(incomplete)`, Linux `/proc/net/arp`) e lettura della
         tabella per piattaforma, con test; nessun uso ancora
   - [ ] T6.11b Integrazione in `PingFetcher`: dopo ogni tentativo senza risposta
