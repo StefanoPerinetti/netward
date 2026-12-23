@@ -22,6 +22,12 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
     // valori non sensati devono fallire subito, senza perdere risultati.
     validate_numbers(args.timeout, args.threads).map_err(anyhow::Error::msg)?;
     validate_retry_timeout(args.retry_timeout).map_err(anyhow::Error::msg)?;
+    // Il file della tabella ARP viene verificato prima di avviare la
+    // scansione: un percorso inesistente o non leggibile deve fallire
+    // subito, senza perdere risultati.
+    if let Some(path) = &args.arp_file {
+        check_arp_file(path).map_err(anyhow::Error::msg)?;
+    }
     // Il formato di export viene risolto prima di avviare la scansione:
     // estensione sconosciuta e nessun --format devono fallire subito.
     let export_format = match &args.output {
@@ -42,6 +48,8 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
         probe_ports,
         retries: args.retries,
         retry_timeout_ms: args.retry_timeout,
+        arp_detect: !args.no_arp,
+        arp_file: args.arp_file.clone(),
         ..ScanConfig::default()
     };
     // default_fetchers garantisce che il ping sia sempre il primo (vedi SPEC).
@@ -163,6 +171,25 @@ fn validate_retry_timeout(retry_timeout_ms: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Verifica che il file della tabella ARP (--arp-file) sia presente e
+/// leggibile prima di avviare la scansione: un percorso inesistente, non
+/// leggibile o non regolare deve fallire subito, con un messaggio in
+/// italiano.
+fn check_arp_file(path: &Path) -> Result<(), String> {
+    let metadata = std::fs::metadata(path).map_err(|_| {
+        format!(
+            "il file ARP {} non esiste o non e leggibile",
+            path.display()
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(format!("il file ARP {} non e un file", path.display()));
+    }
+    std::fs::File::open(path)
+        .map_err(|e| format!("impossibile leggere {}: {e}", path.display()))?;
+    Ok(())
+}
+
 /// Interpreta le porte di rilevamento TCP (--probe-ports): stesso formato di
 /// --ports, ma una lista vuota viene rifiutata con un messaggio in italiano.
 fn parse_probe_ports(spec: &str) -> anyhow::Result<Vec<u16>> {
@@ -238,6 +265,8 @@ mod tests {
             probe_ports: "80,443,22".to_string(),
             retries: 2,
             retry_timeout: 3000,
+            no_arp: false,
+            arp_file: None,
             timeout: 1000,
             threads: 200,
             output: None,
@@ -321,6 +350,8 @@ mod tests {
             probe_ports: "80,443,22".to_string(),
             retries: 2,
             retry_timeout: 3000,
+            no_arp: false,
+            arp_file: None,
             timeout: 500,
             threads: 4,
             output: None,
@@ -483,5 +514,37 @@ mod tests {
             err.to_string().contains("porte di rilevamento"),
             "messaggio: {err}"
         );
+    }
+
+    /// File ARP presente e leggibile: nessun errore.
+    #[test]
+    fn check_arp_file_file_valido_ok() {
+        let file = temp_file_with("? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n");
+        assert!(check_arp_file(file.path()).is_ok());
+    }
+
+    /// File ARP inesistente: errore con messaggio in italiano.
+    #[test]
+    fn check_arp_file_inesistente_errore() {
+        let err = check_arp_file(Path::new("/tmp/definitely-missing-netward-arp-file"))
+            .expect_err("deve fallire");
+        assert!(err.contains("non esiste"), "messaggio: {err}");
+    }
+
+    /// Percorso che e una directory: errore con messaggio in italiano.
+    #[test]
+    fn check_arp_file_directory_errore() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let err = check_arp_file(dir.path()).expect_err("deve fallire");
+        assert!(err.contains("non e un file"), "messaggio: {err}");
+    }
+
+    /// --arp-file inesistente: errore in italiano prima della scansione.
+    #[tokio::test]
+    async fn arp_file_inesistente_errore_prima_della_scansione() {
+        let mut args = args_for("127.0.0.1");
+        args.arp_file = Some(Path::new("/tmp/definitely-missing-netward-arp-file").to_path_buf());
+        let err = run(args).await.expect_err("deve fallire");
+        assert!(err.to_string().contains("non esiste"), "messaggio: {err}");
     }
 }

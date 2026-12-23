@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// Valore predefinito di `tcp_probe`: il rilevamento TCP e attivo.
 fn default_tcp_probe() -> bool {
@@ -22,6 +23,12 @@ fn default_retries() -> u32 {
 /// rispondono in modo intermittente con un ritardo di circa 2 secondi.
 fn default_retry_timeout_ms() -> u64 {
     3000
+}
+
+/// Valore predefinito di `arp_detect`: il rilevamento degli host presenti
+/// tramite la tabella ARP e attivo.
+fn default_arp_detect() -> bool {
+    true
 }
 
 /// Configurazione di una scansione.
@@ -51,6 +58,16 @@ pub struct ScanConfig {
     /// Finestra di ogni tentativo extra, in millisecondi.
     #[serde(default = "default_retry_timeout_ms")]
     pub retry_timeout_ms: u64,
+    /// Se true, dopo un tentativo senza risposta l'host viene considerato
+    /// presente anche se la tabella ARP ha una voce completa per il suo
+    /// indirizzo: PC Windows, TV e telefoni in standby scartano ICMP e TCP
+    /// ma rispondono all'ARP (vedi T6.11b).
+    #[serde(default = "default_arp_detect")]
+    pub arp_detect: bool,
+    /// Se presente, la tabella ARP non viene letta dal sistema ma da questo
+    /// file (output di `arp -an` oppure contenuto di `/proc/net/arp`).
+    #[serde(default)]
+    pub arp_file: Option<PathBuf>,
 }
 
 impl Default for ScanConfig {
@@ -64,6 +81,8 @@ impl Default for ScanConfig {
             probe_ports: default_probe_ports(),
             retries: default_retries(),
             retry_timeout_ms: default_retry_timeout_ms(),
+            arp_detect: default_arp_detect(),
+            arp_file: None,
         }
     }
 }
@@ -156,5 +175,47 @@ mod tests {
         let config: ScanConfig = serde_json::from_str(json).expect("deserializzazione");
         assert_eq!(config.retries, 0);
         assert_eq!(config.retry_timeout_ms, 1500);
+    }
+
+    /// Default dei campi ARP: rilevamento attivo, nessun file.
+    #[test]
+    fn default_dei_campi_arp() {
+        let config = ScanConfig::default();
+        assert!(config.arp_detect, "il rilevamento ARP e attivo di default");
+        assert!(config.arp_file.is_none(), "nessun file ARP di default");
+    }
+
+    /// Configurazione senza i campi ARP: si deserializza comunque e i campi
+    /// mancanti prendono i valori di default.
+    #[test]
+    fn json_senza_campi_arp_usa_i_default() {
+        let json = r#"{
+            "max_concurrency": 10,
+            "timeout_ms": 500,
+            "ports": [22],
+            "skip_dead_hosts": false
+        }"#;
+        let config: ScanConfig = serde_json::from_str(json).expect("deserializzazione");
+        assert!(config.arp_detect);
+        assert!(config.arp_file.is_none());
+    }
+
+    /// Configurazione con i campi ARP espliciti: i valori sono rispettati.
+    #[test]
+    fn json_con_campi_arp_rispetta_i_valori() {
+        let json = r#"{
+            "max_concurrency": 10,
+            "timeout_ms": 500,
+            "ports": [22],
+            "skip_dead_hosts": false,
+            "arp_detect": false,
+            "arp_file": "/tmp/netward-arp-test.txt"
+        }"#;
+        let config: ScanConfig = serde_json::from_str(json).expect("deserializzazione");
+        assert!(!config.arp_detect);
+        assert_eq!(
+            config.arp_file,
+            Some(PathBuf::from("/tmp/netward-arp-test.txt"))
+        );
     }
 }

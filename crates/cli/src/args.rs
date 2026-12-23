@@ -34,6 +34,13 @@ pub struct Args {
     /// Finestra di ogni tentativo extra, in millisecondi.
     #[arg(long, default_value_t = 3000)]
     pub retry_timeout: u64,
+    /// Disattiva il rilevamento degli host presenti tramite la tabella ARP.
+    #[arg(long)]
+    pub no_arp: bool,
+    /// Tabella ARP da leggere da un file (output di `arp -an` oppure
+    /// contenuto di /proc/net/arp) invece che dal sistema.
+    #[arg(long, value_name = "PATH")]
+    pub arp_file: Option<PathBuf>,
     /// Timeout per operazione, in millisecondi.
     #[arg(short, long, default_value_t = 1000)]
     pub timeout: u64,

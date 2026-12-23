@@ -278,3 +278,73 @@ fn retries_uno_retry_timeout_200_scansione_completa() {
         .success()
         .stdout(predicate::str::contains("127.0.0.1"));
 }
+
+/// --no-arp: la scansione completa e l'host compare nella tabella.
+/// Nessuna dipendenza dalla rete esterna.
+#[test]
+fn no_arp_scansione_completa() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args([
+            "127.0.0.1",
+            "-p",
+            "22",
+            "-t",
+            "500",
+            "--quiet",
+            "--no-arp",
+            "--show-dead",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("127.0.0.1"));
+}
+
+/// --arp-file con file inesistente: errore su una riga in italiano, exit
+/// code 1 e nessuna tabella su stdout, prima di qualunque scansione.
+#[test]
+fn arp_file_inesistente_errore_prima_della_scansione() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args([
+            "127.0.0.1",
+            "-t",
+            "500",
+            "--quiet",
+            "--arp-file",
+            "/tmp/definitely-missing-netward-arp-file",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("errore"))
+        .stdout(predicate::str::is_empty());
+}
+
+/// --arp-file con un file BSD valido: la scansione completa e l'host
+/// compare nella tabella. Nessuna dipendenza dalla rete esterna.
+#[test]
+fn arp_file_valido_scansione_completa() {
+    let dir = tempdir().expect("tempdir");
+    let arp = dir.path().join("arp.txt");
+    std::fs::write(
+        &arp,
+        "? (127.0.0.1) at 2:0:0:0:0:1 on lo0 ifscope [ethernet]\n",
+    )
+    .expect("scrittura file ARP");
+    let arp_str = arp.to_str().expect("percorso valido");
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args([
+            "127.0.0.1",
+            "-p",
+            "22",
+            "-t",
+            "500",
+            "--quiet",
+            "--arp-file",
+            arp_str,
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("127.0.0.1"));
+}

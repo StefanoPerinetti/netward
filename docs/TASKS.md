@@ -249,7 +249,7 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
   - [x] T6.11a `fetchers/arp_table.rs`: parser (BSD `arp -an` con ottetti senza
         zero iniziale e `(incomplete)`, Linux `/proc/net/arp`) e lettura della
         tabella per piattaforma, con test; nessun uso ancora
-  - [ ] T6.11b Integrazione in `PingFetcher`: dopo ogni tentativo senza risposta
+  - [x] T6.11b Integrazione in `PingFetcher`: dopo ogni tentativo senza risposta
         si controlla la tabella (istantanea condivisa e rinnovata al massimo ogni
         ~500 ms); voce completa = Alive; tabella vuota o illeggibile (macOS 27 senza
         Developer ID) = funzione disattivata senza errori; opzione `arp_detect`
