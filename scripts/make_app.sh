@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Crea dist/Netward.app (bundle macOS) e un archivio .zip, con firma ad-hoc.
+#
+# Uso:
+#   BUNDLE_ID=io.github.tuoutente.netward ./scripts/make_app.sh
+#
+# Facoltativo: se esiste assets/icon.png (quadrata, 1024x1024) diventa l'icona.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "errore: serve macOS" >&2
+  exit 1
+fi
+
+BUNDLE_ID="${BUNDLE_ID:-}"
+if [[ -z "$BUNDLE_ID" ]]; then
+  echo "errore: imposta BUNDLE_ID, per esempio:" >&2
+  echo "  BUNDLE_ID=io.github.tuoutente.netward $0" >&2
+  exit 1
+fi
+
+VERSION="$(grep -m1 '^version = ' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+APP="dist/Netward.app"
+BIN="target/release/netward-gui"
+
+echo "== compilazione (release)"
+cargo build --release -p netward-gui
+if [[ ! -x "$BIN" ]]; then
+  echo "errore: $BIN non trovato" >&2
+  exit 1
+fi
+
+echo "== creazione del bundle"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/netward-gui"
+cp LICENSE "$APP/Contents/Resources/LICENSE"
+if [[ -f THIRD-PARTY-LICENSES ]]; then
+  cp THIRD-PARTY-LICENSES "$APP/Contents/Resources/THIRD-PARTY-LICENSES"
+else
+  echo "avviso: THIRD-PARTY-LICENSES non trovato (task T5.6c)" >&2
+fi
+
+ICON_KEY=""
+if [[ -f assets/icon.png ]]; then
+  echo "== icona da assets/icon.png"
+  ICONSET="$(mktemp -d)/Netward.iconset"
+  mkdir -p "$ICONSET"
+  for s in 16 32 128 256 512; do
+    sips -z "$s" "$s" assets/icon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+    sips -z "$((s * 2))" "$((s * 2))" assets/icon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Netward.icns"
+  ICON_KEY="<key>CFBundleIconFile</key><string>Netward</string>"
+fi
+
+cat > "$APP/Contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
+  <key>CFBundleName</key><string>Netward</string>
+  <key>CFBundleDisplayName</key><string>Netward</string>
+  <key>CFBundleExecutable</key><string>netward-gui</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Netward scans the local network ranges you choose, to find hosts and open services.</string>
+  <key>NSHumanReadableCopyright</key><string>Netward is free software, GPL-3.0-or-later.</string>
+  ${ICON_KEY}
+</dict>
+</plist>
+PLIST
+plutil -lint "$APP/Contents/Info.plist"
+
+echo "== firma ad-hoc"
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+
+ZIP="dist/Netward-${VERSION}-macos-$(uname -m).zip"
+rm -f "$ZIP"
+ditto -c -k --keepParent "$APP" "$ZIP"
+
+echo "== pronto"
+echo "   app:       $APP"
+echo "   archivio:  $ZIP"
