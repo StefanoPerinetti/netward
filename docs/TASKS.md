@@ -254,9 +254,16 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         ~500 ms); voce completa = Alive; tabella vuota o illeggibile (macOS 27 senza
         Developer ID) = funzione disattivata senza errori; opzione `arp_detect`
         (default attiva) e `--no-arp`; limite: una voce vecchia puo far risultare
-        vivo un host appena scomparso
-  - [ ] T6.11c Adozione della tabella condivisa nel fetcher MAC (T5.2) e parser per
-        Windows (`arp -a`)
+        vivo un host appena scomparso; opzione `--arp-file` (tabella da file, utile
+        su macOS 27). Verificato il 23/12/2026 sul /24 di casa con `--arp-file`:
+        8 host su 8 (come Angry IP Scanner) contro 4 senza tabella; l'RTT mostrato
+        (~1000 ms) e il tempo di riconoscimento, non una latenza vera.
+        Rifinitura aperta: la cancellazione non si vede mentre un thread attende il
+        mutex della tabella o la sua lettura (al massimo 2 s)
+  - [ ] T6.11c Tabella condivisa anche nel fetcher MAC (T5.2): prima la tabella
+        (anche da `--arp-file`), poi, solo su macOS, il vecchio `arp -n <ip>`; MAC
+        anche su Linux (`/proc/net/arp`); parser per Windows (`arp -a`, ottetti
+        separati da `-`), non verificabile qui
   - [ ] T6.11d (opzionale) `--arp-stdin` per macOS 27: tabella fornita dall'utente
         con `arp -an` lanciato dal Terminale
 - [ ] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux

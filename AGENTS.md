@@ -60,7 +60,9 @@ Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
 - Comandi di sistema: tokio::process::Command con percorso assoluto (es.
   /usr/sbin/arp) e argomenti separati. Mai `sh -c`, mai stringhe concatenate con
   dati di rete. Sempre con timeout e kill_on_drop(true). Leggi al massimo 64 KB
-  di output.
+  di output. Eccezione: la lettura dell'intera tabella ARP (`arp -an`,
+  fetchers/arp_table.rs) accetta fino a 1 MiB, perche su una rete grande la
+  tabella supera 64 KB; il limite resta comunque rigoroso.
 - I dati dalla rete (banner, hostname, header HTTP) sono NON FIDATI: lunghezza
   massima, nessun carattere di controllo, mai usati per costruire comandi o percorsi.
 - Un fetcher non va mai in panic: errore = FetchValue::Error(testo breve), dato
