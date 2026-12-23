@@ -181,6 +181,12 @@ sbagliati (porte "chiuse" e host "morti" che in realta non lo sono).
 - [x] T5.7 Bundle `.app` per macOS, con `NSLocalNetworkUsageDescription` e firma ad-hoc
 - [x] T5.8 Pulizia finale: rimozione dei `#![allow(...)]` residui e controllo con
       `grep -rn "unwrap()\|unsafe" crates`; tag `v0.1.0`
+- [x] T5.9 Aggiornamento `hickory-resolver` da 0.24 a 0.26.4 (risolve 12 advisory
+      RUSTSEC su hickory-proto/hickory-resolver; rimossa la voce ignore
+      RUSTSEC-2026-0551 da `deny.toml`). Feature attive solo `system-config` e
+      `tokio`; `dnssec` non abilitata. `hostname.rs` adattato alla nuova API
+      (`TokioResolver::builder_tokio()`, lookup PTR su `Name::from(ip)`);
+      comportamento del fetcher invariato
 
 ## Fase 6 (v0.2): funzionalita
 

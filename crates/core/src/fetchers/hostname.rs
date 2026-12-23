@@ -9,8 +9,9 @@ use crate::{
     result::FetchValue,
 };
 use async_trait::async_trait;
-use hickory_resolver::lookup::ReverseLookup;
-use hickory_resolver::TokioAsyncResolver;
+use hickory_resolver::lookup::Lookup;
+use hickory_resolver::proto::rr::{Name, RData, RecordType};
+use hickory_resolver::TokioResolver;
 use std::net::IpAddr;
 use std::time::Duration;
 use tracing::debug;
@@ -29,14 +30,17 @@ impl Fetcher for HostnameFetcher {
     /// produce `Hostname(None)`: il fetcher non fallisce mai in modo fatale.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms);
-        let resolver = match TokioAsyncResolver::tokio_from_system_conf() {
+        let resolver = match TokioResolver::builder_tokio().and_then(|builder| builder.build()) {
             Ok(resolver) => resolver,
             Err(err) => {
                 debug!(%ip, "resolver di sistema non disponibile: {err}");
                 return FetchValue::Hostname(None);
             }
         };
-        match tokio::time::timeout(timeout, resolver.reverse_lookup(ip)).await {
+        // Nome di reverse DNS (FQDN: `Name::from(IpAddr)` produce un nome
+        // fully qualified, quindi nessun dominio di ricerca viene aggiunto).
+        let name = Name::from(ip);
+        match tokio::time::timeout(timeout, resolver.lookup(name, RecordType::PTR)).await {
             Ok(Ok(lookup)) => FetchValue::Hostname(first_hostname(&lookup)),
             Ok(Err(err)) => {
                 debug!(%ip, "risoluzione PTR fallita: {err}");
@@ -52,10 +56,14 @@ impl Fetcher for HostnameFetcher {
 
 /// Prende il primo record PTR non vuoto e rimuove il punto finale eventuale.
 /// I nomi FQDN formattati da hickory terminano con '.', es. "localhost.".
-fn first_hostname(lookup: &ReverseLookup) -> Option<String> {
+fn first_hostname(lookup: &Lookup) -> Option<String> {
     lookup
+        .answers()
         .iter()
-        .map(ToString::to_string)
+        .filter_map(|record| match &record.data {
+            RData::PTR(ptr) => Some(ptr.0.to_string()),
+            _ => None,
+        })
         .find(|name| !name.is_empty())
         .map(|name| strip_trailing_dot(&name).to_string())
 }

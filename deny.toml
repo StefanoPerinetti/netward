@@ -64,7 +64,6 @@ feature-depth = 1
 # https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 [advisories]
 ignore = [
-    { id = "RUSTSEC-2026-0551", reason = "hickory-proto: difetto nella validazione DNSSEC; Netward non abilita la feature dnssec (solo reverse DNS), nessuna versione corretta disponibile. Rivalutare all'aggiornamento di hickory." },
     { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.30 arriva solo da accesskit_unix (accessibilita Linux via D-Bus, zbus_xml); non compilato su macOS/Windows e non legge dati di rete. Risolvere aggiornando eframe (task 0.2)." },
     { id = "RUSTSEC-2026-0195", reason = "Come RUSTSEC-2026-0194: quick-xml 0.30 solo nel ramo Linux accesskit_unix; non raggiungibile da dati di rete. Risolvere aggiornando eframe (task 0.2)." },
 ]

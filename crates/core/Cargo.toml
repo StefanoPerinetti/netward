@@ -14,7 +14,7 @@ serde_json = "1"
 csv = "1"
 ipnet = "2"
 socket2 = { version = "0.5", features = ["all"] }
-hickory-resolver = "0.24"
+hickory-resolver = { version = "0.26", default-features = false, features = ["system-config", "tokio"] }
 tracing = "0.1"
 rlimit = "0.12.0"
 
