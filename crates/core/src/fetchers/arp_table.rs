@@ -401,7 +401,6 @@ async fn run_command(program: &str, args: &[&str]) -> std::io::Result<String> {
     #[cfg(windows)]
     {
         // Su Windows il processo figlio non deve aprire una finestra di console.
-        use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn()?;

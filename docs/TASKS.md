@@ -349,3 +349,6 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         console). Gli altri `Command::new` del codice sono solo macOS
         (`fetchers/mac.rs`) o solo test. Non verificabile qui: la verifica
         reale e la CI su Windows
+  - [x] T6.15-bis Rimosso l'import inutilizzato `std::os::windows::process::CommandExt`
+        da `run_command` di `fetchers/arp_table.rs`: usa il metodo creation_flags
+        di tokio, nessun import di CommandExt
