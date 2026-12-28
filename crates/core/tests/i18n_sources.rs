@@ -24,9 +24,6 @@ use std::path::{Path, PathBuf};
 const TRANSLATE_FUNCS: &[(&str, usize)] =
     &[("tr", 0), ("tr_args", 0), ("tr_in", 1), ("tr_args_in", 1)];
 
-/// Prefisso delle chiavi di prova del modulo i18n (si tolgono in T7.10).
-const SELFTEST_PREFIX: &str = "i18n_selftest_";
-
 /// Cartella dei crate del workspace: il crate `core` sta in `crates/core`,
 /// quindi `env!("CARGO_MANIFEST_DIR") + "/.."` e la cartella `crates`.
 fn crates_dir() -> PathBuf {
@@ -365,16 +362,12 @@ fn ogni_chiave_usata_nei_sorgenti_esiste_nelle_lingue() {
 
 /// Igiene delle chiavi in `en.toml`: nessuna ha valore uguale alla chiave
 /// stessa (segno di una traduzione dimenticata) e nessuna contiene maiuscole
-/// o spazi. Le chiavi `i18n_selftest_*` sono segnaposto di prova (si tolgono
-/// in T7.10) e vengono saltate.
+/// o spazi.
 #[test]
 fn le_chiavi_di_en_toml_sono_valide() {
     let en = load_table("en");
     let mut problems: Vec<String> = Vec::new();
     for (key, value) in &en {
-        if key.starts_with(SELFTEST_PREFIX) {
-            continue;
-        }
         if value == key {
             problems.push(format!(
                 "valore uguale alla chiave (traduzione dimenticata?): {key}"

@@ -79,7 +79,14 @@ Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
 ## 6. Stile
 
 - Preferisci tipi posseduti e Arc a riferimenti con lifetime espliciti.
-- Funzioni brevi (max ~40 righe). Nomi in inglese; commenti e doc in italiano.
+- Funzioni brevi (max ~40 righe).
+- **Lingua del codice (dal 2026-12-28):** nomi, commenti, commenti di documentazione (`///`),
+  messaggi di log (`debug!`, `tracing`) e nomi dei NUOVI test si scrivono in **inglese**,
+  anche nei file dove ci sono ancora commenti in italiano (la traduzione di quelli esistenti
+  e la Fase 11 di `docs/TASKS.md`: non tradurli se non e il compito). Non mescolare nella
+  stessa frase. I testi mostrati all'utente NON stanno nel codice: vanno in
+  `crates/core/locales/*.toml` (vedi `docs/I18N.md`).
+- La lingua della conversazione con l'utente (report, domande) resta l'italiano.
 - Niente macro procedurali personalizzate, niente trait generici complessi.
 
 ## 7. Formato della risposta finale

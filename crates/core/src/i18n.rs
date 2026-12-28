@@ -399,20 +399,24 @@ mod tests {
 
     #[test]
     fn tr_in_traduce_nelle_due_lingue() {
-        assert_eq!(tr_in("en", "i18n_selftest_hello"), "Hello");
-        assert_eq!(tr_in("it", "i18n_selftest_hello"), "Ciao");
+        assert_eq!(tr_in("en", "cli_error_prefix"), "error");
+        assert_eq!(tr_in("it", "cli_error_prefix"), "errore");
     }
 
     #[test]
     fn tr_args_in_sostituisce_i_segnaposto() {
         assert_eq!(
-            tr_args_in("it", "i18n_selftest_count", &[("count", "5")]),
-            "Elementi: 5"
+            tr_args_in(
+                "it",
+                "cli_summary_alive",
+                &[("alive", "5"), ("total", "10"), ("seconds", "2")]
+            ),
+            "5 host vivi su 10 scansionati in 2s"
         );
         // segnaposto sconosciuti restano come sono
         assert_eq!(
-            tr_args_in("en", "i18n_selftest_count", &[("altro", "x")]),
-            "Items: {count}"
+            tr_args_in("en", "cli_summary_alive", &[("altro", "x")]),
+            "Alive hosts: {alive} of {total} scanned in {seconds}s"
         );
     }
 
@@ -550,15 +554,15 @@ mod tests {
     #[test]
     fn chiave_mancante_ripiego_sull_inglese_poi_la_chiave() {
         // lingua sconosciuta: ripiego sull'inglese
-        assert_eq!(tr_in("xx", "i18n_selftest_hello"), "Hello");
+        assert_eq!(tr_in("xx", "cli_error_prefix"), "error");
         // chiave presente in nessuna lingua: resta la chiave stessa
         assert_eq!(
-            tr_in("it", "chiave_che_non_esiste"),
-            "chiave_che_non_esiste"
+            tr_in("it", "chiave_inesistente_di_prova"),
+            "chiave_inesistente_di_prova"
         );
         assert_eq!(
-            tr_in("xx", "chiave_che_non_esiste"),
-            "chiave_che_non_esiste"
+            tr_in("xx", "chiave_inesistente_di_prova"),
+            "chiave_inesistente_di_prova"
         );
     }
 
@@ -622,10 +626,13 @@ mod tests {
         let before = current_language();
         with_language("it", || {
             assert_eq!(current_language(), "it");
-            assert_eq!(tr("i18n_selftest_hello"), "Ciao");
+            assert_eq!(tr("cli_error_prefix"), "errore");
             assert_eq!(
-                tr_args("i18n_selftest_count", &[("count", "3")]),
-                "Elementi: 3"
+                tr_args(
+                    "cli_summary_alive",
+                    &[("alive", "3"), ("total", "10"), ("seconds", "2")]
+                ),
+                "3 host vivi su 10 scansionati in 2s"
             );
             // localize_value usa la lingua attiva del thread
             assert_eq!(localize_value(ERROR_FD_EXHAUSTED), "troppi file aperti");
@@ -653,7 +660,7 @@ mod tests {
                 with_language("it", || {
                     barrier.wait();
                     assert_eq!(current_language(), "it");
-                    assert_eq!(tr("i18n_selftest_hello"), "Ciao");
+                    assert_eq!(tr("cli_error_prefix"), "errore");
                 })
             })
         };
@@ -663,7 +670,7 @@ mod tests {
                 with_language("en", || {
                     barrier.wait();
                     assert_eq!(current_language(), "en");
-                    assert_eq!(tr("i18n_selftest_hello"), "Hello");
+                    assert_eq!(tr("cli_error_prefix"), "error");
                 })
             })
         };

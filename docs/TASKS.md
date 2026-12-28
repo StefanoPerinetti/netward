@@ -428,7 +428,12 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       chiavi nuove; sezione "Languages"/"Lingue" nei due README, opzione `--lang` nella
       tabella delle opzioni, testi della GUI aggiornati, marcatore del MAC privato;
       `docs/SPEC.md` aggiornato; commenti di `en.toml` in inglese per i traduttori
-- [ ] T7.10 Revisione schermata per schermata in entrambe le lingue, note della 0.3
+- [x] T7.10 Revisione schermata per schermata in entrambe le lingue, note della 0.3
+      Riepilogo Fase 7: localizzazione completa in italiano e inglese (modulo
+      `i18n` con `tr`/`tr_args`/`with_language`, valori neutri del core, errori
+      tradotti, CLI con `--lang`/`NETWARD_LANG`, GUI, test di coerenza delle
+      chiavi, guida per i traduttori); chiavi di prova `i18n_selftest_*`
+      rimosse in T7.10
 
 ## Fase 8: pulizia tecnica e test indipendenti dalla VPN
 
@@ -457,3 +462,24 @@ instradato nella VPN e risponde).
 - [ ] T10.2 mDNS: nomi dei dispositivi, vedi T6.2
 - [ ] T10.3 Comandi personalizzati su un host (ssh, ping, apri nel browser), vedi T6.3
 - [ ] T10.4 Banner HTTPS, vedi T6.5
+
+## Fase 11: apertura ai contributi (da fare a codice stabile, prima dell'invito)
+
+Decisione dell'autore (2026-12-28): codice e documentazione per sviluppatori in inglese.
+Dal 2026-12-28 vale la regola in `AGENTS.md` sezione 6 per tutto il codice NUOVO; qui si
+traduce quello esistente, in un solo passaggio dopo le Fasi 9 e 10.
+
+- [ ] T11.1 Script `scripts/check_comments_only.sh` (o un test): confronta il codice Rust
+      SENZA commenti prima e dopo una traduzione e fallisce se cambia qualcosa oltre ai
+      commenti e ai messaggi di `debug!`/`tracing` (verifica che una traduzione non cambi il
+      comportamento)
+- [ ] T11.2 Traduzione dei commenti e dei commenti di documentazione, crate per crate
+      (core, cli, gui), file per file, con T11.1 verde a ogni passo; messaggi di
+      `debug!`/`tracing` in inglese
+- [ ] T11.3 `docs/SPEC.md` in inglese; nuovi compiti di `TASKS.md` in inglese da qui in
+      avanti (la storia resta in italiano)
+- [ ] T11.4 `CONTRIBUTING.md` in inglese: come compilare, `make check`, regole del progetto,
+      come proporre una modifica; collegamento da entrambi i README
+- [ ] T11.5 Valutare la traduzione di `AGENTS.md` (per chi usa assistenti AI) e dei nomi dei
+      test esistenti, solo se un contributore lo chiede
+

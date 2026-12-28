@@ -4,9 +4,6 @@
 # ONLY the text between the quotes. Keep the keys, keep every {placeholder}
 # exactly as written, and see docs/TRANSLATING.md for the full guide.
 #
-# --- Self-test keys of the i18n module (to be removed before 0.3) ---
-i18n_selftest_hello = "Hello"
-i18n_selftest_count = "Items: {count}"
 # --- Values produced by the scanner core (shown translated on screen; exported files keep the English text) ---
 value_private_mac = "(private/random MAC)"
 error_fd_exhausted = "too many open files"
