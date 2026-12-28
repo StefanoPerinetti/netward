@@ -250,8 +250,9 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
       in `Preferences` e `Settings`, sezione "Rilevamento degli host" nella
       finestra Preferenze; i file di impostazioni vecchi senza questi campi
       prendono i predefiniti del core
-- [ ] T6.8 Interfaccia e messaggi anche in inglese (scelta in base alla lingua del
-      sistema o a un'opzione); oggi GUI e messaggi della CLI sono solo in italiano
+- [ ] T6.8 (spostato nella Fase 7, vedi `docs/I18N.md`) Interfaccia e messaggi anche
+      in inglese (scelta in base alla lingua del sistema o a un'opzione); oggi GUI e
+      messaggi della CLI sono solo in italiano
 - [ ] T6.11 (PRIORITA, vedi T6.7) La tabella ARP come segnale di "host presente":
       un IP con voce completa e un indirizzo occupato anche se ICMP e TCP sono
       scartati (PC Windows, TV, telefoni in standby); e anche il segnale giusto
@@ -391,3 +392,58 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         a 3 tentativi solo se il processo muore per segnale (codice assente,
         gestore Ctrl-C non ancora installato); asserzioni su 130 e intestazione
         CSV invariate. Verifica reale: CI su Ubuntu
+
+## Fase 7 (v0.3): localizzazione (disegno in `docs/I18N.md`)
+
+Decisioni dell'autore: italiano e inglese al lancio, altre lingue da contributori;
+valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
+`sys-locale` autorizzata; file TOML incorporati, niente Fluent.
+
+- [ ] T7.1 Modulo `netward_core::i18n`: registro delle lingue, `tr`, `tr_args`,
+      `set_language`, `languages`, `detect_language` (normalizzazione dei codici,
+      `sys-locale`), file `crates/core/locales/en.toml` e `it.toml` con poche chiavi
+      di prova; dipendenze `toml` e `sys-locale` in `core`; test (chiavi uguali tra le
+      lingue, segnaposto, ripiego sull'inglese)
+- [ ] T7.2 Valori del core neutri: `(private/random MAC)`, `too many open files`,
+      `system resources exhausted` come costanti; `i18n::localize_value`; aggiorna
+      core, GUI e CLI che li mostrano e i test; export invariato tranne i valori
+- [ ] T7.3 Errori: `Display` in inglese per `CoreError` e derivati, `i18n::describe_error`
+      con chiavi `err_*`
+- [ ] T7.4 CLI: `--lang`, `NETWARD_LANG`, messaggi, intestazioni e aiuto composto a
+      runtime tradotti
+- [ ] T7.5 GUI, parte 1: campo `language` in `Settings`, scelta nelle Preferenze,
+      menu e barra superiore
+- [ ] T7.6 GUI, parte 2: tabella, filtri, finestra di esportazione
+- [ ] T7.7 GUI, parte 3: Preferenze, messaggi di stato, avvisi
+- [ ] T7.8 Test che ogni `tr("...")` del codice esiste in `en.toml`
+- [ ] T7.9 Documentazione per chi contribuisce (`docs/TRANSLATING.md` in italiano e
+      inglese) e sezione nei README; esempio di lingua nuova passo per passo
+- [ ] T7.10 Revisione schermata per schermata in entrambe le lingue, note della 0.3
+
+## Fase 8: pulizia tecnica e test indipendenti dalla VPN
+
+Motivo: per provare Windows e Linux nelle VM serve la VPN, e con la VPN attiva 6 test
+di `fetchers/ping.rs` falliscono (l'indirizzo non instradabile 192.0.2.1 viene
+instradato nella VPN e risponde).
+
+- [ ] T8.1 Indagine: elenco dei test che dipendono dalla rete reale (ping verso
+      192.0.2.1, ecc.) e come renderli deterministici (indirizzo che non risponde
+      garantito in locale, oppure sonda iniettabile nel test)
+- [ ] T8.2 I 6 test di `ping.rs` non dipendono piu dalla VPN
+- [ ] T8.3 Altri test sensibili ai tempi o alla macchina (verifica a 30 esecuzioni)
+- [ ] T8.4 Lettura della tabella ARP: mutex e cancellazione (fino a 2 s non osservati,
+      vedi note); `--arp-stdin` (T6.11d)
+- [ ] T8.5 Avviso `actions/checkout`, permessi minimi, eventuale cache di `cargo`
+
+## Fase 9: aspetto e miglioramenti della GUI
+
+- [ ] T9.1 Elenco delle cose da migliorare raccolte dall'autore (da compilare)
+- [ ] T9.2 Aspetto piu curato: tema, spaziature, tipografia, icone della barra
+- [ ] T9.3 Larghezze delle colonne salvate, vedi T6.4
+
+## Fase 10: nuove funzionalita
+
+- [ ] T10.1 NetBIOS node status (UDP 137), vedi T6.1
+- [ ] T10.2 mDNS: nomi dei dispositivi, vedi T6.2
+- [ ] T10.3 Comandi personalizzati su un host (ssh, ping, apri nel browser), vedi T6.3
+- [ ] T10.4 Banner HTTPS, vedi T6.5
