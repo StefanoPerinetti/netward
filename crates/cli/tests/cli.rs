@@ -479,3 +479,55 @@ fn help_con_lang_en_e_in_inglese() {
         ))
         .stdout(predicate::str::contains("Target: IP, range"));
 }
+
+/// --help --lang it (T7.4-bis): il titolo "Usage", il titolo della sezione
+/// "Options" e le voci di -h/--help e -V/--version sono in italiano.
+#[test]
+fn help_it_contiene_titoli_e_voci_tradotte() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["--help", "--lang", "it"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Uso:"))
+        .stdout(predicate::str::contains("Opzioni:"))
+        .stdout(predicate::str::contains("Mostra l'aiuto"))
+        .stdout(predicate::str::contains("Mostra la versione"));
+}
+
+/// --help --lang en (T7.4-bis): il titolo "Usage", il titolo della sezione
+/// "Options" e le voci di -h/--help e -V/--version sono in inglese.
+#[test]
+fn help_en_contiene_titoli_e_voci_inglesi() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["--help", "--lang", "en"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Usage:"))
+        .stdout(predicate::str::contains("Options:"))
+        .stdout(predicate::str::contains("Print help"))
+        .stdout(predicate::str::contains("Print version"));
+}
+
+/// -V (T7.4-bis): stampa "netward" e la versione, exit code 0.
+#[test]
+fn version_stampa_netward_e_la_versione() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .arg("-V")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("netward"))
+        .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")));
+}
+
+/// -h (T7.4-bis): esce con codice 0 come --help.
+#[test]
+fn help_corto_h_esce_con_codice_0() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .arg("-h")
+        .assert()
+        .success();
+}

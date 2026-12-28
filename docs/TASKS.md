@@ -415,6 +415,8 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       con chiavi `err_*`
 - [x] T7.4 CLI: `--lang`, `NETWARD_LANG`, messaggi, intestazioni e aiuto composto a
       runtime tradotti
+- [x] T7.4-bis CLI: `-h`/`--help`, `-V`/`--version` e titoli dell'aiuto
+      (Usage, Arguments, Options) tradotti
 - [ ] T7.5 GUI, parte 1: campo `language` in `Settings`, scelta nelle Preferenze,
       menu e barra superiore
 - [ ] T7.6 GUI, parte 2: tabella, filtri, finestra di esportazione

@@ -3,7 +3,7 @@ mod output;
 mod ports_arg;
 mod run;
 
-use clap::{CommandFactory, FromArgMatches};
+use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches};
 use netward_core::i18n;
 
 /// Cerca a mano `--lang X` o `--lang=X` in argv (T7.4): la lingua va
@@ -46,22 +46,69 @@ fn exit_unknown_lang(raw: &str) -> ! {
     std::process::exit(2)
 }
 
-/// Parsing degli argomenti con aiuto composto a runtime nella lingua in uso
-/// (T7.4): `Args::command()` (clap::CommandFactory), poi `mut_arg` per ogni
-/// argomento con `tr("cli_help_<id>")` e `.about(tr("cli_about"))`; i
-/// commenti `///` in italiano del codice restano il ripiego. Limite noto:
-/// gli errori interni di clap (opzione sconosciuta, valore mancante, ecc.)
-/// restano in inglese, perche clap non espone un punto di traduzione per
-/// quei testi.
-fn parse_args() -> args::Args {
-    let mut command = args::Args::command().about(i18n::tr("cli_about"));
+/// Aggiunge a ogni argomento di `command` il testo tradotto
+/// (`cli_help_<id>`, T7.4) e il titolo di sezione tradotto (T7.4-bis):
+/// "Argomenti" per gli argomenti posizionali, "Opzioni" per gli altri.
+fn traduci_argomenti(mut command: Command) -> Command {
     let ids: Vec<String> = command
         .get_arguments()
         .map(|arg| arg.get_id().as_str().to_string())
         .collect();
     for id in ids {
-        command = command.mut_arg(&id, |arg| arg.help(i18n::tr(&format!("cli_help_{id}"))));
+        command = command.mut_arg(&id, |arg| {
+            let heading = if arg.is_positional() {
+                i18n::tr("cli_heading_arguments")
+            } else {
+                i18n::tr("cli_heading_options")
+            };
+            arg.help(i18n::tr(&format!("cli_help_{id}")))
+                .help_heading(heading)
+        });
     }
+    command
+}
+
+/// Parsing degli argomenti con aiuto composto a runtime nella lingua in uso
+/// (T7.4, T7.4-bis): `Args::command()` (clap::CommandFactory), poi `mut_arg`
+/// per ogni argomento con `tr("cli_help_<id>")` e `.about(tr("cli_about"))`;
+/// i commenti `///` in italiano del codice restano il ripiego. Gli argomenti
+/// automatici di `-h`/`--help` e `-V`/`--version` sono disattivati e
+/// sostituiti da argomenti propri con testo tradotto; i titoli delle sezioni
+/// passano da `help_heading` e `help_template`. Limite noto: gli errori
+/// interni di clap (opzione sconosciuta, valore mancante, ecc.) restano in
+/// inglese, perche clap non espone un punto di traduzione per quei testi.
+fn parse_args() -> args::Args {
+    let mut command = args::Args::command()
+        .about(i18n::tr("cli_about"))
+        .disable_help_flag(true)
+        .disable_version_flag(true);
+    command = traduci_argomenti(command);
+    // -h/--help e -V/--version propri (T7.4-bis): il testo e tradotto e la
+    // versione stampata resta quella di sempre ("netward <versione>").
+    command = command
+        .arg(
+            Arg::new("help")
+                .short('h')
+                .long("help")
+                .action(ArgAction::Help)
+                .help(i18n::tr("cli_help_help"))
+                .help_heading(i18n::tr("cli_heading_options")),
+        )
+        .arg(
+            Arg::new("version")
+                .short('V')
+                .long("version")
+                .action(ArgAction::Version)
+                .help(i18n::tr("cli_help_version"))
+                .help_heading(i18n::tr("cli_heading_options")),
+        );
+    // Titolo "Usage" tradotto: template equivalente a quello predefinito di
+    // clap 4, con i segnaposto di clap in parentesi graffe raddoppiate.
+    let template = format!(
+        "{{before-help}}{{about-with-newline}}\n{}: {{usage}}\n\n{{all-args}}{{after-help}}",
+        i18n::tr("cli_heading_usage")
+    );
+    command = command.help_template(template);
     let matches = match command.try_get_matches() {
         Ok(matches) => matches,
         Err(error) => error.exit(),
@@ -133,5 +180,15 @@ mod tests {
     #[test]
     fn la_chiave_cli_about_esiste() {
         assert!(chiave_in_en("cli_about"));
+    }
+
+    /// Le chiavi di -h/--help e -V/--version esistono in en.toml
+    /// (T7.4-bis): sono argomenti aggiunti a mano in `parse_args`, non dal
+    /// derive, quindi il test sulle chiavi `cli_help_<id>` non li vede e
+    /// vanno controllati a parte.
+    #[test]
+    fn le_chiavi_di_help_e_version_esistono() {
+        assert!(chiave_in_en("cli_help_help"));
+        assert!(chiave_in_en("cli_help_version"));
     }
 }
