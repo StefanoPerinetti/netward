@@ -296,3 +296,5 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         per il warning "never used" su piattaforme non Unix. Verificare con la
         CI su Windows; se i due test ancora falliscono, la causa non e il solo
         timeout
+  - [x] T6.10c Avviso MAX_OUTPUT_BYTES su Linux: costante con lo stesso cfg
+        di run_command

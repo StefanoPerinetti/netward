@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Numero massimo di byte letti dall'output di `arp` (1 MiB).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
 /// Tabella ARP: indirizzi IPv4 con voce completa, mappati al MAC.
