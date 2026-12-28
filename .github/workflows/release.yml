@@ -1,0 +1,96 @@
+# Workflow di release di Netward: da copiare in .github/workflows/release.yml.
+#
+# Quando si spinge un tag "vX.Y.Z" (o si lancia a mano con il nome del tag), la CI
+# compila e crea gli archivi per Linux, Windows e macOS e li carica in una BOZZA di
+# release su GitHub. La bozza NON e pubblica: si controllano gli archivi, si
+# completano le note e si pubblica a mano dalla pagina delle release.
+#
+# Prima di spingere il tag: portare `version` in Cargo.toml (e Cargo.lock) alla
+# versione della release e verificare che la CI normale sia verde.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag della release (es. v0.2.0); deve esistere"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  draft:
+    name: Bozza di release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Crea la bozza se non esiste
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+              --title "Netward ${TAG#v}" \
+              --notes "Bozza creata dalla CI: completare le note prima di pubblicare."
+          fi
+
+  build:
+    name: Pacchetto ${{ matrix.name }}
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: build su Ubuntu 22.04 per funzionare anche su sistemi meno recenti (glibc)
+          - { os: ubuntu-22.04, name: linux }
+          - { os: windows-latest, name: windows }
+          - { os: macos-latest, name: macos }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dipendenze Linux
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      - name: Compila e crea l'archivio (Linux e Windows)
+        if: matrix.name != 'macos'
+        shell: bash
+        run: |
+          cargo build --release --workspace --locked
+          ./scripts/package.sh "${{ matrix.name }}"
+      - name: Crea il bundle (macOS)
+        if: matrix.name == 'macos'
+        run: ./scripts/make_app.sh
+      - name: Carica gli archivi nella bozza
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          # Somma di controllo per gli archivi che ancora non l'hanno (macOS)
+          for f in dist/*.zip dist/*.tar.gz; do
+            if [[ ! -f "$f.sha256" ]]; then
+              (cd dist && shasum -a 256 "$(basename "$f")" > "$(basename "$f").sha256")
+            fi
+          done
+          files=(dist/*.zip dist/*.tar.gz dist/*.sha256)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "nessun archivio in dist/" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
