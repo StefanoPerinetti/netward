@@ -639,6 +639,60 @@ impl App {
                     ui.label("Porte:");
                     ui.text_edit_singleline(&mut self.prefs_draft.ports_text);
                 });
+                // Sezione "Rilevamento degli host" (T6.7c): sonde TCP, porte
+                // di rilevamento, tentativi extra e tabella ARP.
+                ui.add_space(6.0);
+                ui.strong("Rilevamento degli host");
+                ui.horizontal(|ui| {
+                    ui.checkbox(
+                        &mut self.prefs_draft.tcp_probe,
+                        "Rileva host con connessioni TCP",
+                    )
+                    .on_hover_text(
+                        "Sonda le porte di rilevamento in parallelo al ping: alcuni \
+                         dispositivi rispondono solo via TCP.",
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Porte di rilevamento:");
+                    ui.add_enabled(
+                        self.prefs_draft.tcp_probe,
+                        egui::TextEdit::singleline(&mut self.prefs_draft.probe_ports_text),
+                    )
+                    .on_hover_text(
+                        "Porte usate dalle sonde di rilevamento TCP, separate da virgole \
+                         (es. 80,443).",
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Tentativi aggiuntivi:");
+                    ui.add(egui::DragValue::new(&mut self.prefs_draft.retries).range(0..=10))
+                        .on_hover_text(
+                            "Tentativi extra per gli host che non rispondono al primo \
+                             tentativo: i dispositivi in standby possono rispondere solo al \
+                             secondo. Piu tentativi rendono la scansione piu lenta sugli \
+                             indirizzi liberi.",
+                        );
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Timeout dei tentativi aggiuntivi (ms):");
+                    ui.add(
+                        egui::DragValue::new(&mut self.prefs_draft.retry_timeout_ms)
+                            .range(1..=600_000),
+                    )
+                    .on_hover_text("Finestra di attesa di ogni tentativo extra, in millisecondi.");
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(
+                        &mut self.prefs_draft.arp_detect,
+                        "Usa la tabella ARP per riconoscere gli host",
+                    )
+                    .on_hover_text(
+                        "Alcuni dispositivi (PC Windows, TV, telefoni in standby) scartano \
+                         ping e TCP ma rispondono all'ARP: la tabella ARP li riconosce come \
+                         host presenti.",
+                    );
+                });
                 if !self.prefs_error.is_empty() {
                     ui.label(egui::RichText::new(&self.prefs_error).color(egui::Color32::RED));
                 }
@@ -803,6 +857,12 @@ mod tests {
         assert_eq!(app.prefs.timeout_ms, 1000);
         assert_eq!(app.prefs.threads, 200);
         assert_eq!(app.prefs.ports_text, "22,80,443");
+        // Campi di rilevamento: i predefiniti del core (T6.7c).
+        let d = netward_core::config::ScanConfig::default();
+        assert_eq!(app.prefs.tcp_probe, d.tcp_probe);
+        assert_eq!(app.prefs.retries, d.retries);
+        assert_eq!(app.prefs.retry_timeout_ms, d.retry_timeout_ms);
+        assert_eq!(app.prefs.arp_detect, d.arp_detect);
         assert!(
             app.worker.is_some(),
             "il runtime deve crearsi in ambiente normale"
@@ -822,6 +882,11 @@ mod tests {
         assert_eq!(app.prefs_draft.timeout_ms, app.prefs.timeout_ms);
         assert_eq!(app.prefs_draft.threads, app.prefs.threads);
         assert_eq!(app.prefs_draft.ports_text, app.prefs.ports_text);
+        assert_eq!(app.prefs_draft.tcp_probe, app.prefs.tcp_probe);
+        assert_eq!(app.prefs_draft.probe_ports_text, app.prefs.probe_ports_text);
+        assert_eq!(app.prefs_draft.retries, app.prefs.retries);
+        assert_eq!(app.prefs_draft.retry_timeout_ms, app.prefs.retry_timeout_ms);
+        assert_eq!(app.prefs_draft.arp_detect, app.prefs.arp_detect);
     }
 
     #[test]

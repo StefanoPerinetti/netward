@@ -86,6 +86,18 @@ pub struct Preferences {
     pub timeout_ms: u64,
     pub threads: usize,
     pub ports_text: String,
+    /// Se true, il rilevamento degli host usa anche sonde TCP sulle porte
+    /// indicate in `probe_ports_text`.
+    pub tcp_probe: bool,
+    /// Porte di rilevamento TCP, come testo (es. "80,443").
+    pub probe_ports_text: String,
+    /// Tentativi extra per gli host rimasti senza risposta (0 per
+    /// disattivarli).
+    pub retries: u32,
+    /// Finestra di ogni tentativo extra, in millisecondi.
+    pub retry_timeout_ms: u64,
+    /// Se true, la tabella ARP viene usata per riconoscere gli host presenti.
+    pub arp_detect: bool,
 }
 
 impl Preferences {
@@ -100,24 +112,84 @@ impl Preferences {
                 self.threads
             ));
         }
+        self.validate_retries()?;
         let ports = ports_spec::parse_ports(&self.ports_text).map_err(|e| e.to_string())?;
+        let probe_ports = self.probe_ports_for()?;
         Ok(ScanConfig {
             max_concurrency: self.threads,
             timeout_ms: self.timeout_ms,
             ports,
+            tcp_probe: self.tcp_probe,
+            probe_ports,
+            retries: self.retries,
+            retry_timeout_ms: self.retry_timeout_ms,
+            arp_detect: self.arp_detect,
             ..ScanConfig::default()
         })
     }
+
+    /// Validazione dei tentativi extra: `retries` tra 0 e 10 e
+    /// `retry_timeout_ms` tra 1 e 600000, con errore leggibile fuori
+    /// intervallo.
+    fn validate_retries(&self) -> Result<(), String> {
+        if self.retries > 10 {
+            return Err(format!(
+                "I tentativi aggiuntivi devono essere tra 0 e 10 (valore attuale: {}).",
+                self.retries
+            ));
+        }
+        if self.retry_timeout_ms == 0 || self.retry_timeout_ms > 600_000 {
+            return Err(format!(
+                "Il timeout dei tentativi aggiuntivi deve essere tra 1 e 600000 millisecondi (valore attuale: {}).",
+                self.retry_timeout_ms
+            ));
+        }
+        Ok(())
+    }
+
+    /// Porte di rilevamento per `to_config`: con `tcp_probe` attivo il testo
+    /// deve contenere almeno una porta valida; con `tcp_probe` false le porte
+    /// non vengono validate e restano quelle predefinite del core.
+    fn probe_ports_for(&self) -> Result<Vec<u16>, String> {
+        if !self.tcp_probe {
+            return Ok(ScanConfig::default().probe_ports);
+        }
+        match ports_spec::parse_ports(&self.probe_ports_text) {
+            Ok(p) => Ok(p),
+            Err(ports_spec::PortParseError::Empty) => Err(
+                "Indica almeno una porta di rilevamento oppure disattiva il rilevamento TCP."
+                    .to_string(),
+            ),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// Elenco di porte unito da virgole (testo per il campo delle preferenze).
+pub(crate) fn ports_to_text(ports: &[u16]) -> String {
+    ports
+        .iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<String>>()
+        .join(",")
 }
 
 impl Default for Preferences {
     /// Valori predefiniti delle preferenze: timeout 1000 ms, 200 thread,
-    /// porte 22/80/443.
+    /// porte 22/80/443. I campi di rilevamento vengono da
+    /// `ScanConfig::default()` (nessun valore duplicato a mano):
+    /// `probe_ports_text` e l'elenco `probe_ports` unito da virgole.
     fn default() -> Self {
+        let d = ScanConfig::default();
         Self {
             timeout_ms: 1000,
             threads: 200,
             ports_text: "22,80,443".to_string(),
+            tcp_probe: d.tcp_probe,
+            probe_ports_text: ports_to_text(&d.probe_ports),
+            retries: d.retries,
+            retry_timeout_ms: d.retry_timeout_ms,
+            arp_detect: d.arp_detect,
         }
     }
 }
@@ -644,6 +716,7 @@ mod tests {
             timeout_ms: 500,
             threads: 50,
             ports_text: "22, 80, 8000-8002".into(),
+            ..Preferences::default()
         };
         let cfg = p.to_config().unwrap();
         assert_eq!(cfg.timeout_ms, 500);
@@ -655,12 +728,14 @@ mod tests {
             timeout_ms: 500,
             threads: 50,
             ports_text: "22,22".into(),
+            ..Preferences::default()
         };
         assert_eq!(p.to_config().unwrap().ports, vec![22]);
         let p = Preferences {
             timeout_ms: 500,
             threads: 50,
             ports_text: "8000-8010,8001".into(),
+            ..Preferences::default()
         };
         assert_eq!(
             p.to_config().unwrap().ports,
@@ -674,6 +749,7 @@ mod tests {
             timeout_ms: 500,
             threads: 50,
             ports_text: "22".into(),
+            ..Preferences::default()
         };
         let mut p = base.clone();
         p.timeout_ms = 0;
@@ -688,6 +764,89 @@ mod tests {
             let mut p = base.clone();
             p.ports_text = bad.into();
             assert!(p.to_config().is_err(), "atteso errore per {bad:?}");
+        }
+    }
+
+    #[test]
+    fn to_config_default_coincide_con_i_default_del_core() {
+        let cfg = Preferences::default().to_config().expect("valido");
+        let d = ScanConfig::default();
+        assert_eq!(cfg.tcp_probe, d.tcp_probe);
+        // parse_ports ordina le porte: il confronto e sugli stessi elementi.
+        let mut expected = d.probe_ports.clone();
+        expected.sort_unstable();
+        assert_eq!(cfg.probe_ports, expected);
+        assert_eq!(cfg.retries, d.retries);
+        assert_eq!(cfg.retry_timeout_ms, d.retry_timeout_ms);
+        assert_eq!(cfg.arp_detect, d.arp_detect);
+    }
+
+    #[test]
+    fn to_config_valori_personalizzati_arrivano_in_scan_config() {
+        let p = Preferences {
+            timeout_ms: 500,
+            threads: 50,
+            ports_text: "80,443".into(),
+            tcp_probe: false,
+            probe_ports_text: String::new(),
+            retries: 0,
+            retry_timeout_ms: 500,
+            arp_detect: false,
+        };
+        let cfg = p.to_config().expect("valido");
+        assert_eq!(cfg.ports, vec![80, 443]);
+        assert!(!cfg.tcp_probe);
+        // Con tcp_probe false le porte di rilevamento non vengono validate:
+        // restano quelle predefinite del core.
+        assert_eq!(cfg.probe_ports, ScanConfig::default().probe_ports);
+        assert_eq!(cfg.retries, 0);
+        assert_eq!(cfg.retry_timeout_ms, 500);
+        assert!(!cfg.arp_detect);
+    }
+
+    #[test]
+    fn to_config_con_tcp_probe_usa_le_porte_di_rilevamento_scritte() {
+        let p = Preferences {
+            tcp_probe: true,
+            probe_ports_text: "80,443".into(),
+            ..Preferences::default()
+        };
+        let cfg = p.to_config().expect("valido");
+        assert!(cfg.tcp_probe);
+        assert_eq!(cfg.probe_ports, vec![80, 443]);
+    }
+
+    #[test]
+    fn to_config_error_sui_campi_di_rilevamento() {
+        let base = Preferences::default();
+        // retries fuori intervallo (11).
+        let mut p = base.clone();
+        p.retries = 11;
+        assert!(p.to_config().is_err());
+        // retry_timeout_ms 0.
+        let mut p = base.clone();
+        p.retry_timeout_ms = 0;
+        assert!(p.to_config().is_err());
+        // Porte di rilevamento vuote con tcp_probe attivo: errore con il
+        // messaggio indicato dal task.
+        let mut p = base.clone();
+        p.probe_ports_text = String::new();
+        let err = p.to_config().expect_err("atteso errore");
+        assert!(
+            err.contains("Indica almeno una porta di rilevamento"),
+            "msg: {err}"
+        );
+        // Con tcp_probe false le porte vuote non sono un errore.
+        let mut p = base.clone();
+        p.tcp_probe = false;
+        p.probe_ports_text = String::new();
+        assert!(p.to_config().is_ok());
+        // Estremi validi: retries 0 e 10, retry_timeout 1 e 600000.
+        for (retries, timeout) in [(0, 1), (10, 600_000)] {
+            let mut p = base.clone();
+            p.retries = retries;
+            p.retry_timeout_ms = timeout;
+            assert!(p.to_config().is_ok());
         }
     }
 
@@ -887,6 +1046,13 @@ mod tests {
         assert_eq!(p.timeout_ms, 1000);
         assert_eq!(p.threads, 200);
         assert_eq!(p.ports_text, "22,80,443");
+        // I campi di rilevamento vengono da ScanConfig::default().
+        let d = ScanConfig::default();
+        assert_eq!(p.tcp_probe, d.tcp_probe);
+        assert_eq!(p.probe_ports_text, ports_to_text(&d.probe_ports));
+        assert_eq!(p.retries, d.retries);
+        assert_eq!(p.retry_timeout_ms, d.retry_timeout_ms);
+        assert_eq!(p.arp_detect, d.arp_detect);
     }
 
     #[test]

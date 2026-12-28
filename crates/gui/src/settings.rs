@@ -5,7 +5,8 @@
 //! corruzioni in caso di crash. Un file mancante o illeggibile non blocca
 //! l'avvio: si usano i valori predefiniti e si restituisce un messaggio.
 
-use crate::state::{Column, Preferences, ALL_COLUMNS};
+use crate::state::{ports_to_text, Column, Preferences, ALL_COLUMNS};
+use netward_core::config::ScanConfig;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,14 +23,24 @@ pub struct Settings {
     pub only_alive: bool,
     /// Nomi delle colonne visibili (es. "Ip", "Stato", ...).
     pub visible_columns: Vec<String>,
+    /// Rilevamento degli host (T6.7c): sonde TCP, porte di rilevamento,
+    /// tentativi extra e tabella ARP. La struct ha `#[serde(default)]`:
+    /// i file vecchi senza questi campi prendono i predefiniti.
+    pub tcp_probe: bool,
+    pub probe_ports: String,
+    pub retries: u32,
+    pub retry_timeout_ms: u64,
+    pub arp_detect: bool,
 }
 
 impl Default for Settings {
     /// Valori iniziali dell'app: timeout 1000 ms, 200 thread, porte
     /// 22/80/443, range 192.168.1.1-254, solo host vivi e tutte le colonne
     /// tranne Banner (nascosta di default finche l'utente non la attiva dal
-    /// menu "Colonne").
+    /// menu "Colonne"). I campi di rilevamento (T6.7c) vengono da
+    /// `ScanConfig::default()`.
     fn default() -> Self {
+        let d = ScanConfig::default();
         Self {
             timeout_ms: 1000,
             threads: 200,
@@ -42,6 +53,11 @@ impl Default for Settings {
                 .filter(|c| **c != Column::Banner)
                 .map(|c| c.name().to_string())
                 .collect(),
+            tcp_probe: d.tcp_probe,
+            probe_ports: ports_to_text(&d.probe_ports),
+            retries: d.retries,
+            retry_timeout_ms: d.retry_timeout_ms,
+            arp_detect: d.arp_detect,
         }
     }
 }
@@ -148,6 +164,11 @@ impl Settings {
             timeout_ms: self.timeout_ms,
             threads: self.threads,
             ports_text: self.ports.clone(),
+            tcp_probe: self.tcp_probe,
+            probe_ports_text: self.probe_ports.clone(),
+            retries: self.retries,
+            retry_timeout_ms: self.retry_timeout_ms,
+            arp_detect: self.arp_detect,
         };
         match p.to_config() {
             Ok(_) => (p, None),
@@ -201,6 +222,11 @@ impl Settings {
             end_ip: end_ip.to_string(),
             only_alive,
             visible_columns: columns.iter().map(|c| c.name().to_string()).collect(),
+            tcp_probe: prefs.tcp_probe,
+            probe_ports: prefs.probe_ports_text.clone(),
+            retries: prefs.retries,
+            retry_timeout_ms: prefs.retry_timeout_ms,
+            arp_detect: prefs.arp_detect,
         }
     }
 }
@@ -260,6 +286,7 @@ mod tests {
             end_ip: "10.0.0.254".to_string(),
             only_alive: false,
             visible_columns: vec!["Ip".to_string(), "Porte".to_string()],
+            ..Settings::default()
         };
         save_to(&path, &s).expect("salvataggio riuscito");
         let (loaded, msg) = load_from(&path);
@@ -396,6 +423,13 @@ mod tests {
         assert_eq!(s.start_ip, "192.168.1.1");
         assert_eq!(s.end_ip, "192.168.1.254");
         assert!(s.only_alive);
+        // I campi di rilevamento (T6.7c) assenti prendono i predefiniti del core.
+        let d = ScanConfig::default();
+        assert_eq!(s.tcp_probe, d.tcp_probe);
+        assert_eq!(s.probe_ports, ports_to_text(&d.probe_ports));
+        assert_eq!(s.retries, d.retries);
+        assert_eq!(s.retry_timeout_ms, d.retry_timeout_ms);
+        assert_eq!(s.arp_detect, d.arp_detect);
         cleanup(&dir);
     }
 
@@ -474,6 +508,11 @@ mod tests {
             timeout_ms: 700,
             threads: 30,
             ports_text: "22".to_string(),
+            tcp_probe: false,
+            probe_ports_text: "80,443".to_string(),
+            retries: 1,
+            retry_timeout_ms: 1200,
+            arp_detect: false,
         };
         let cols = [Column::Ip, Column::Status, Column::Ports];
         let s = Settings::from_app(&prefs, "10.1.1.1", "10.1.1.9", false, &cols);
@@ -483,6 +522,11 @@ mod tests {
         assert_eq!(s.start_ip, "10.1.1.1");
         assert_eq!(s.end_ip, "10.1.1.9");
         assert!(!s.only_alive);
+        assert!(!s.tcp_probe);
+        assert_eq!(s.probe_ports, "80,443");
+        assert_eq!(s.retries, 1);
+        assert_eq!(s.retry_timeout_ms, 1200);
+        assert!(!s.arp_detect);
         assert_eq!(
             s.visible_columns,
             vec!["Ip".to_string(), "Stato".to_string(), "Porte".to_string()]
@@ -575,5 +619,47 @@ mod tests {
         assert!(msg.is_none());
         assert_eq!(loaded.columns(), ALL_COLUMNS.to_vec());
         cleanup(&dir);
+    }
+
+    #[test]
+    fn round_trip_con_i_campi_di_rilevamento() {
+        let dir = std::env::temp_dir().join(format!(
+            "netward_settings_rilevamento_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let s = Settings {
+            tcp_probe: false,
+            probe_ports: "80,443".to_string(),
+            retries: 5,
+            retry_timeout_ms: 1500,
+            arp_detect: false,
+            ..Settings::default()
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert!(msg.is_none());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn preferences_trasporta_i_campi_di_rilevamento() {
+        let s = Settings {
+            tcp_probe: false,
+            probe_ports: "80,443".to_string(),
+            retries: 3,
+            retry_timeout_ms: 900,
+            arp_detect: false,
+            ..Settings::default()
+        };
+        let (p, msg) = s.preferences();
+        assert!(msg.is_none());
+        assert!(!p.tcp_probe);
+        assert_eq!(p.probe_ports_text, "80,443");
+        assert_eq!(p.retries, 3);
+        assert_eq!(p.retry_timeout_ms, 900);
+        assert!(!p.arp_detect);
     }
 }
