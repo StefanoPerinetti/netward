@@ -280,9 +280,25 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         colonna Vendor si riempie anche con `--arp-file` o su macOS 27
   - [ ] T6.11d (opzionale) `--arp-stdin` per macOS 27: tabella fornita dall'utente
         con `arp -an` lanciato dal Terminale
-- [ ] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux
+- [x] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux
       accesskit (accessibilita D-Bus) e permette di rimuovere da `deny.toml`
-      le eccezioni RUSTSEC-2026-0194 e RUSTSEC-2026-0195
+      le eccezioni RUSTSEC-2026-0194 e RUSTSEC-2026-0195.
+      Fatto: eframe/egui/egui_extras da 0.29 a 0.38.1, renderer GLOW
+      mantenuto (`default-features = false`, funzioni `glow`,
+      `default_fonts`, `x11`, `wayland`, `accesskit`). API sostituite in
+      `app.rs`: `App::update` diviso in `logic` (eventi worker e repaint) +
+      `ui` (disegno); `TopBottomPanel` -> `Panel` e `CentralPanel::show`
+      prendono `&mut Ui` invece di `&Context`; `egui::menu::bar` ->
+      `egui::MenuBar::new().ui(...)`; `Ui::close_menu` -> `Ui::close`.
+      `quick-xml 0.30` e sparito dall'albero (resta solo 0.41.0): le due
+      eccezioni RUSTSEC-2026-0194/0195 sono state rimosse da `deny.toml` e
+      `cargo deny check` e verde (advisories, bans, licenses, sources ok).
+      Novita licenze: `epaint_default_fonts` 0.38.1 dichiara la stessa
+      Ubuntu Font Licence con ID SPDX ufficiale `Ubuntu-font-1.0` (prima
+      `LicenseRef-UFL-1.0`): aggiornata l'eccezione in `deny.toml` e la
+      lista `accepted` in `about.toml` (modifica autorizzata dall'utente);
+      `THIRD-PARTY-LICENSES` rigenerato con il testo UFL al suo posto.
+      La GUI non e stata provata a mano: da provare dall'utente.
 - [ ] T6.10 Windows e Linux: oggi lo sviluppo e le prove sono solo su macOS. La
       CI (`.github/workflows/ci.yml`) compila e prova i tre sistemi: correggere
       cio che fallisce. Punti noti: MAC letto con `/usr/sbin/arp` (solo macOS),

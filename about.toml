@@ -9,7 +9,7 @@ accepted = [
     "MPL-2.0",
     "OFL-1.1",
     "GPL-3.0-or-later",
-    "LicenseRef-UFL-1.0",
+    "Ubuntu-font-1.0",
     "BSL-1.0",
 ]
 ignore-build-dependencies = true

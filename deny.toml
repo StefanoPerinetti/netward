@@ -63,10 +63,7 @@ feature-depth = 1
 # More documentation for the advisories section can be found here:
 # https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 [advisories]
-ignore = [
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.30 arriva solo da accesskit_unix (accessibilita Linux via D-Bus, zbus_xml); non compilato su macOS/Windows e non legge dati di rete. Risolvere aggiornando eframe (task 0.2)." },
-    { id = "RUSTSEC-2026-0195", reason = "Come RUSTSEC-2026-0194: quick-xml 0.30 solo nel ramo Linux accesskit_unix; non raggiungibile da dati di rete. Risolvere aggiornando eframe (task 0.2)." },
-]
+ignore = []
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
 # Setting this to true can be helpful if you have special authentication requirements that cargo-deny does not support.
@@ -102,7 +99,7 @@ confidence-threshold = 0.8
 # Allow 1 or more licenses on a per-crate basis, so that particular licenses
 # aren't accepted for every possible crate as with the normal allow list
 exceptions = [
-   { allow = ["OFL-1.1", "LicenseRef-UFL-1.0"], crate = "epaint_default_fonts" },
+   { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,
