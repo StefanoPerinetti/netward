@@ -5,7 +5,8 @@
 use crate::settings::{self, Settings};
 use crate::state::{
     build_target_string, cell_text, concurrency_warning, AppState, Column, Preferences, ScanPhase,
-    SortDir, ALL_COLUMNS,
+    SortDir, ALL_COLUMNS, MAX_RETRIES, MAX_RETRY_TIMEOUT_MS, MAX_THREADS, MIN_RETRIES,
+    MIN_RETRY_TIMEOUT_MS, MIN_THREADS,
 };
 use crate::worker::Worker;
 use eframe::egui;
@@ -304,7 +305,10 @@ impl App {
         let worker = match Worker::new() {
             Ok(w) => Some(w),
             Err(e) => {
-                state.status_message = format!("Impossibile avviare il runtime: {e}");
+                // Prefisso tradotto (T7.7); il dettaglio tecnico resta
+                // com'e nel segnaposto `{detail}`.
+                state.status_message =
+                    i18n::tr_args("gui_runtime_start_failed", &[("detail", &e.to_string())]);
                 None
             }
         };
@@ -383,7 +387,9 @@ impl App {
         );
         s.language = self.language.clone();
         if let Err(e) = settings::save_to(&path, &s) {
-            self.state.status_message = format!("Salvataggio preferenze fallito: {e}");
+            // Prefisso tradotto (T7.7); il dettaglio (gia tradotto da
+            // `settings::save_to`) resta com'e nel segnaposto `{detail}`.
+            self.state.status_message = i18n::tr_args("gui_prefs_save_failed", &[("detail", &e)]);
         }
     }
 
@@ -807,22 +813,29 @@ impl App {
     }
 
     /// Finestra "Preferenze...": bozza modificabile con Applica/Annulla.
-    /// Se `Preferences::to_config` fallisce l'errore resta visibile dentro
-    /// la finestra, che non si chiude. Le preferenze applicate valgono
-    /// dalla scansione successiva (quella in corso non viene toccata).
+    /// Tutti i testi sono tradotti (T7.7) e la finestra ha un id fisso
+    /// (non derivato dal titolo): cambiare lingua non ne azzera posizione
+    /// e stato. Se `Preferences::to_config` fallisce l'errore (tradotto
+    /// nella lingua in uso) resta visibile dentro la finestra, che non si
+    /// chiude. Le preferenze applicate valgono dalla scansione successiva
+    /// (quella in corso non viene toccata).
     fn show_prefs_window(&mut self, ctx: &egui::Context) {
         let mut open = self.prefs_open;
         // La richiesta di chiusura passa da un flag: `open` e borrowato da
         // `Window::open` per tutta la durata di `show`.
         let mut close_requested = false;
-        egui::Window::new("Preferenze")
+        // Id fisso (non derivato dal titolo): cambiare lingua non azzera
+        // posizione e stato della finestra (T7.7, come la finestra Esporta
+        // di T7.6). `Id::unique` e l'equivalente non deprecato di
+        // `Id::new` (hash con semi fissi: id stabile).
+        egui::Window::new(i18n::tr("gui_prefs_title"))
+            .id(egui::Id::unique("prefs_window"))
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
-                // Selettore della lingua (T7.5): applicato subito, il resto
-                // della finestra sara tradotto in T7.7. Id fisso (non
-                // derivato dal testo): cambiare lingua non cambia lidentita
-                // del widget.
+                // Selettore della lingua (T7.5): applicato subito. Id fisso
+                // (non derivato dal testo): cambiare lingua non cambia
+                // lidentita del widget.
                 let items = language_items();
                 let selected = language_selected_label(&self.language);
                 ui.horizontal(|ui| {
@@ -838,78 +851,69 @@ impl App {
                         });
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Timeout (ms):");
+                    ui.label(i18n::tr("gui_prefs_timeout"));
                     ui.add(
                         egui::DragValue::new(&mut self.prefs_draft.timeout_ms).range(1..=600_000),
                     );
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Thread:");
-                    ui.add(egui::DragValue::new(&mut self.prefs_draft.threads).range(1..=5000));
+                    ui.label(i18n::tr("gui_prefs_threads"));
+                    ui.add(
+                        egui::DragValue::new(&mut self.prefs_draft.threads)
+                            .range(MIN_THREADS..=MAX_THREADS),
+                    );
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Porte:");
+                    ui.label(i18n::tr("gui_prefs_ports"));
                     ui.text_edit_singleline(&mut self.prefs_draft.ports_text);
                 });
                 // Sezione "Rilevamento degli host" (T6.7c): sonde TCP, porte
                 // di rilevamento, tentativi extra e tabella ARP.
                 ui.add_space(6.0);
-                ui.strong("Rilevamento degli host");
+                ui.strong(i18n::tr("gui_prefs_detection_section"));
                 ui.horizontal(|ui| {
                     ui.checkbox(
                         &mut self.prefs_draft.tcp_probe,
-                        "Rileva host con connessioni TCP",
+                        i18n::tr("gui_prefs_tcp_probe"),
                     )
-                    .on_hover_text(
-                        "Sonda le porte di rilevamento in parallelo al ping: alcuni \
-                         dispositivi rispondono solo via TCP.",
-                    );
+                    .on_hover_text(i18n::tr("gui_prefs_tcp_probe_hint"));
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Porte di rilevamento:");
+                    ui.label(i18n::tr("gui_prefs_probe_ports"));
                     ui.add_enabled(
                         self.prefs_draft.tcp_probe,
                         egui::TextEdit::singleline(&mut self.prefs_draft.probe_ports_text),
                     )
-                    .on_hover_text(
-                        "Porte usate dalle sonde di rilevamento TCP, separate da virgole \
-                         (es. 80,443).",
-                    );
+                    .on_hover_text(i18n::tr("gui_prefs_probe_ports_hint"));
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Tentativi aggiuntivi:");
-                    ui.add(egui::DragValue::new(&mut self.prefs_draft.retries).range(0..=10))
-                        .on_hover_text(
-                            "Tentativi extra per gli host che non rispondono al primo \
-                             tentativo: i dispositivi in standby possono rispondere solo al \
-                             secondo. Piu tentativi rendono la scansione piu lenta sugli \
-                             indirizzi liberi.",
-                        );
+                    ui.label(i18n::tr("gui_prefs_retries"));
+                    ui.add(
+                        egui::DragValue::new(&mut self.prefs_draft.retries)
+                            .range(MIN_RETRIES..=MAX_RETRIES),
+                    )
+                    .on_hover_text(i18n::tr("gui_prefs_retries_hint"));
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Timeout dei tentativi aggiuntivi (ms):");
+                    ui.label(i18n::tr("gui_prefs_retry_timeout"));
                     ui.add(
                         egui::DragValue::new(&mut self.prefs_draft.retry_timeout_ms)
-                            .range(1..=600_000),
+                            .range(MIN_RETRY_TIMEOUT_MS..=MAX_RETRY_TIMEOUT_MS),
                     )
-                    .on_hover_text("Finestra di attesa di ogni tentativo extra, in millisecondi.");
+                    .on_hover_text(i18n::tr("gui_prefs_retry_timeout_hint"));
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(
                         &mut self.prefs_draft.arp_detect,
-                        "Usa la tabella ARP per riconoscere gli host",
+                        i18n::tr("gui_prefs_arp_detect"),
                     )
-                    .on_hover_text(
-                        "Alcuni dispositivi (PC Windows, TV, telefoni in standby) scartano \
-                         ping e TCP ma rispondono all'ARP: la tabella ARP li riconosce come \
-                         host presenti.",
-                    );
+                    .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
                 });
                 if !self.prefs_error.is_empty() {
                     ui.label(egui::RichText::new(&self.prefs_error).color(egui::Color32::RED));
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Applica").clicked() {
+                    if ui.button(i18n::tr("gui_prefs_apply")).clicked() {
                         match self.prefs_draft.to_config() {
                             Ok(_) => {
                                 self.prefs = self.prefs_draft.clone();
@@ -920,7 +924,7 @@ impl App {
                             Err(e) => self.prefs_error = e,
                         }
                     }
-                    if ui.button("Annulla").clicked() {
+                    if ui.button(i18n::tr("gui_prefs_cancel")).clicked() {
                         self.prefs_error.clear();
                         close_requested = true;
                     }

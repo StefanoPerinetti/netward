@@ -7,6 +7,7 @@
 
 use crate::state::{ports_to_text, Column, Preferences, ALL_COLUMNS};
 use netward_core::config::ScanConfig;
+use netward_core::i18n;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -97,9 +98,9 @@ pub fn config_path(home: Option<&str>, xdg: Option<&str>, macos: bool) -> Option
 /// Carica le impostazioni dal file `path`.
 ///
 /// File mancante -> `(default, None)`. TOML non valido o file illeggibile ->
-/// `(default, Some(messaggio in italiano, su una sola riga))`. Il messaggio
-/// non contiene mai l'estratto del file ne l'errore grezzo della libreria.
-/// Non va mai in panic.
+/// `(default, Some(messaggio tradotto nella lingua in uso, T7.7, su una
+/// sola riga))`. Il messaggio non contiene mai l'estratto del file ne
+/// l'errore grezzo della libreria. Non va mai in panic.
 pub fn load_from(path: &Path) -> (Settings, Option<String>) {
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
@@ -109,9 +110,9 @@ pub fn load_from(path: &Path) -> (Settings, Option<String>) {
         Err(_) => {
             return (
                 Settings::default(),
-                Some(format!(
-                    "Impostazioni non leggibili in {}: uso i valori predefiniti.",
-                    path.display()
+                Some(i18n::tr_args(
+                    "gui_settings_unreadable",
+                    &[("path", &path.display().to_string())],
                 )),
             );
         }
@@ -129,13 +130,16 @@ pub fn load_from(path: &Path) -> (Settings, Option<String>) {
                 bytes[..end].iter().filter(|&&b| b == b'\n').count() + 1
             });
             let msg = match riga {
-                Some(n) => format!(
-                    "Impostazioni non valide in {} (riga {n}): uso i valori predefiniti.",
-                    path.display()
+                Some(n) => i18n::tr_args(
+                    "gui_settings_invalid_line",
+                    &[
+                        ("path", &path.display().to_string()),
+                        ("line", &n.to_string()),
+                    ],
                 ),
-                None => format!(
-                    "Impostazioni non valide in {}: uso i valori predefiniti.",
-                    path.display()
+                None => i18n::tr_args(
+                    "gui_settings_invalid",
+                    &[("path", &path.display().to_string())],
                 ),
             };
             (Settings::default(), Some(msg))
@@ -150,20 +154,31 @@ static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 /// su un file temporaneo nella stessa directory e poi rinomina. Restituisce
 /// `Err(testo breve)` se qualcosa fallisce; non va mai in panic.
 pub fn save_to(path: &Path, s: &Settings) -> Result<(), String> {
+    // I messaggi sono tradotti nella lingua in uso (T7.7); il dettaglio
+    // tecnico dell'errore resta com'e nel segnaposto `{detail}`.
     let dir = path
         .parent()
-        .ok_or_else(|| "Percorso di configurazione senza directory.".to_string())?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("Creazione delle cartelle fallita: {e}"))?;
+        .ok_or_else(|| i18n::tr("gui_settings_no_dir"))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| i18n::tr_args("gui_settings_mkdir_failed", &[("detail", &e.to_string())]))?;
     let n = TMP_COUNTER.fetch_add(1, Ordering::SeqCst);
     let tmp_path = dir.join(format!(".{}.{}.tmp", std::process::id(), n));
-    let toml_str = toml::to_string(s).map_err(|e| format!("Serializzazione TOML fallita: {e}"))?;
+    let toml_str = toml::to_string(s).map_err(|e| {
+        i18n::tr_args(
+            "gui_settings_serialize_failed",
+            &[("detail", &e.to_string())],
+        )
+    })?;
     std::fs::write(&tmp_path, toml_str).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
-        format!("Scrittura del file temporaneo fallita: {e}")
+        i18n::tr_args(
+            "gui_settings_tmp_write_failed",
+            &[("detail", &e.to_string())],
+        )
     })?;
     std::fs::rename(&tmp_path, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
-        format!("Rinomina del file temporaneo fallita: {e}")
+        i18n::tr_args("gui_settings_rename_failed", &[("detail", &e.to_string())])
     })?;
     Ok(())
 }
@@ -186,8 +201,10 @@ impl Settings {
             Ok(_) => (p, None),
             Err(e) => (
                 Preferences::default(),
-                Some(format!(
-                    "Preferenze non valide ({e}): uso i valori predefiniti."
+                // Il dettaglio `e` e gia tradotto da `to_config` (T7.7).
+                Some(i18n::tr_args(
+                    "gui_settings_prefs_invalid",
+                    &[("detail", &e)],
                 )),
             ),
         }
@@ -339,69 +356,107 @@ mod tests {
         cleanup(&dir);
     }
 
+    /// TOML corrotto su piu righe: il messaggio italiano e fissato per il
+    /// solo thread di test (`with_language`, T7.7).
     #[test]
     fn toml_corrotto_su_piu_righe_messaggio_monoriga_con_numero_riga() {
-        let dir =
-            std::env::temp_dir().join(format!("netward_settings_multiriga_{}", std::process::id()));
-        cleanup(&dir);
-        std::fs::create_dir_all(&dir).ok();
-        let path = dir.join("config.toml");
-        // Errore di sintassi alla riga 3 (doppio '=' dopo la chiave).
-        std::fs::write(&path, "timeout_ms = 500\nthreads = 50\nthreads = = 50\n").unwrap();
-        let (s, msg) = load_from(&path);
-        assert_eq!(s, Settings::default());
-        let msg = msg.expect("messaggio presente");
-        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
-        assert!(
-            msg.contains(path.to_string_lossy().as_ref()),
-            "manca il percorso: {msg}"
-        );
-        assert!(msg.contains("valori predefiniti"), "manca la frase: {msg}");
-        assert!(msg.contains("(riga 3)"), "numero di riga sbagliato: {msg}");
-        cleanup(&dir);
+        i18n::with_language("it", || {
+            let dir = std::env::temp_dir()
+                .join(format!("netward_settings_multiriga_{}", std::process::id()));
+            cleanup(&dir);
+            std::fs::create_dir_all(&dir).ok();
+            let path = dir.join("config.toml");
+            // Errore di sintassi alla riga 3 (doppio '=' dopo la chiave).
+            std::fs::write(&path, "timeout_ms = 500\nthreads = 50\nthreads = = 50\n").unwrap();
+            let (s, msg) = load_from(&path);
+            assert_eq!(s, Settings::default());
+            let msg = msg.expect("messaggio presente");
+            assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+            assert!(
+                msg.contains(path.to_string_lossy().as_ref()),
+                "manca il percorso: {msg}"
+            );
+            assert!(msg.contains("valori predefiniti"), "manca la frase: {msg}");
+            assert!(msg.contains("(riga 3)"), "numero di riga sbagliato: {msg}");
+            cleanup(&dir);
+        });
     }
 
+    /// TOML corrotto con accenti: il messaggio italiano e fissato per il
+    /// solo thread di test (`with_language`, T7.7).
     #[test]
     fn toml_corrotto_con_accenti_non_panic_e_messaggio_monoriga() {
-        let dir =
-            std::env::temp_dir().join(format!("netward_settings_accenti_{}", std::process::id()));
-        cleanup(&dir);
-        std::fs::create_dir_all(&dir).ok();
-        let path = dir.join("config.toml");
-        // Prima riga: commento con lettere accentate (UTF-8 multi-byte);
-        // alla riga 2 un errore di sintassi. L'offset dello span cade dopo
-        // i caratteri multi-byte: il calcolo della riga non deve panicare.
-        std::fs::write(
-            &path,
-            "# città con accenti: perché, è, più\nthreads = = 50\n",
-        )
-        .unwrap();
-        let (s, msg) = load_from(&path);
-        assert_eq!(s, Settings::default());
-        let msg = msg.expect("messaggio presente");
-        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
-        assert!(msg.contains("(riga 2)"), "numero di riga sbagliato: {msg}");
-        cleanup(&dir);
+        i18n::with_language("it", || {
+            let dir = std::env::temp_dir()
+                .join(format!("netward_settings_accenti_{}", std::process::id()));
+            cleanup(&dir);
+            std::fs::create_dir_all(&dir).ok();
+            let path = dir.join("config.toml");
+            // Prima riga: commento con lettere accentate (UTF-8 multi-byte);
+            // alla riga 2 un errore di sintassi. L'offset dello span cade dopo
+            // i caratteri multi-byte: il calcolo della riga non deve panicare.
+            std::fs::write(
+                &path,
+                "# città con accenti: perché, è, più\nthreads = = 50\n",
+            )
+            .unwrap();
+            let (s, msg) = load_from(&path);
+            assert_eq!(s, Settings::default());
+            let msg = msg.expect("messaggio presente");
+            assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+            assert!(msg.contains("(riga 2)"), "numero di riga sbagliato: {msg}");
+            cleanup(&dir);
+        });
     }
 
+    /// File illeggibile: il messaggio italiano e fissato per il solo thread
+    /// di test (`with_language`, T7.7).
     #[test]
     fn file_illeggibile_messaggio_monoriga() {
-        let dir = std::env::temp_dir().join(format!(
-            "netward_settings_illeggibile_{}",
-            std::process::id()
-        ));
-        cleanup(&dir);
-        std::fs::create_dir_all(&dir).ok();
-        let path = dir.join("config.toml");
-        // Una directory al posto del file: la lettura fallisce (non e "mancante").
-        std::fs::create_dir(&path).unwrap();
-        let (s, msg) = load_from(&path);
-        assert_eq!(s, Settings::default());
-        let msg = msg.expect("messaggio presente");
-        assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
-        assert!(msg.contains("non leggibili"), "frase attesa: {msg}");
-        assert!(msg.contains("valori predefiniti"), "frase attesa: {msg}");
-        cleanup(&dir);
+        i18n::with_language("it", || {
+            let dir = std::env::temp_dir().join(format!(
+                "netward_settings_illeggibile_{}",
+                std::process::id()
+            ));
+            cleanup(&dir);
+            std::fs::create_dir_all(&dir).ok();
+            let path = dir.join("config.toml");
+            // Una directory al posto del file: la lettura fallisce (non e "mancante").
+            std::fs::create_dir(&path).unwrap();
+            let (s, msg) = load_from(&path);
+            assert_eq!(s, Settings::default());
+            let msg = msg.expect("messaggio presente");
+            assert!(!msg.contains('\n'), "messaggio su piu righe: {msg}");
+            assert!(msg.contains("non leggibili"), "frase attesa: {msg}");
+            assert!(msg.contains("valori predefiniti"), "frase attesa: {msg}");
+            cleanup(&dir);
+        });
+    }
+
+    /// Messaggio di impostazioni non valide in inglese (T7.7): segnaposto
+    /// `{path}` e `{line}` sostituiti, il dettaglio tecnico resta com'e.
+    #[test]
+    fn toml_corrotto_messaggio_in_inglese() {
+        i18n::with_language("en", || {
+            let dir =
+                std::env::temp_dir().join(format!("netward_settings_en_{}", std::process::id()));
+            cleanup(&dir);
+            std::fs::create_dir_all(&dir).ok();
+            let path = dir.join("config.toml");
+            // Errore di sintassi alla riga 3 (doppio '=' dopo la chiave).
+            std::fs::write(&path, "timeout_ms = 500\nthreads = 50\nthreads = = 50\n").unwrap();
+            let (s, msg) = load_from(&path);
+            assert_eq!(s, Settings::default());
+            let msg = msg.expect("messaggio presente");
+            assert_eq!(
+                msg,
+                format!(
+                    "Invalid settings in {} (line 3): using default values.",
+                    path.display()
+                )
+            );
+            cleanup(&dir);
+        });
     }
 
     #[test]

@@ -119,16 +119,40 @@ pub struct Preferences {
     pub arp_detect: bool,
 }
 
+/// Limiti numerici delle preferenze (T7.7): validazione e messaggi
+/// condivisi. I testi tradotti usano i segnaposto `{min}` e `{max}`
+/// riempiti da queste costanti, non numeri scritti a mano nei file di
+/// traduzione.
+pub(crate) const MIN_THREADS: usize = 1;
+/// Massimo numero di thread ammesso nelle preferenze.
+pub(crate) const MAX_THREADS: usize = 5000;
+/// Minimo numero di tentativi aggiuntivi di rilevamento (0 per
+/// disattivarli).
+pub(crate) const MIN_RETRIES: u32 = 0;
+/// Massimo numero di tentativi aggiuntivi di rilevamento.
+pub(crate) const MAX_RETRIES: u32 = 10;
+/// Minimo della finestra di ogni tentativo extra, in millisecondi.
+pub(crate) const MIN_RETRY_TIMEOUT_MS: u64 = 1;
+/// Massimo della finestra di ogni tentativo extra, in millisecondi.
+pub(crate) const MAX_RETRY_TIMEOUT_MS: u64 = 600_000;
+
 impl Preferences {
     /// Converte in ScanConfig; errore leggibile se le porte non sono valide.
+    /// I messaggi sono tradotti nella lingua in uso (T7.7): i limiti
+    /// numerici arrivano dalle costanti del modulo con i segnaposto
+    /// `{min}`, `{max}` e `{value}`, non scritti nei testi.
     pub fn to_config(&self) -> Result<ScanConfig, String> {
         if self.timeout_ms == 0 {
-            return Err("Il timeout deve essere maggiore di zero millisecondi.".to_string());
+            return Err(i18n::tr("gui_prefs_err_timeout_zero"));
         }
-        if self.threads == 0 || self.threads > 5000 {
-            return Err(format!(
-                "Il numero di thread deve essere tra 1 e 5000 (valore attuale: {}).",
-                self.threads
+        if self.threads < MIN_THREADS || self.threads > MAX_THREADS {
+            return Err(i18n::tr_args(
+                "gui_prefs_err_threads_range",
+                &[
+                    ("min", &MIN_THREADS.to_string()),
+                    ("max", &MAX_THREADS.to_string()),
+                    ("value", &self.threads.to_string()),
+                ],
             ));
         }
         self.validate_retries()?;
@@ -149,20 +173,31 @@ impl Preferences {
         })
     }
 
-    /// Validazione dei tentativi extra: `retries` tra 0 e 10 e
-    /// `retry_timeout_ms` tra 1 e 600000, con errore leggibile fuori
+    /// Validazione dei tentativi extra: `retries` tra `MIN_RETRIES` e
+    /// `MAX_RETRIES` e `retry_timeout_ms` tra `MIN_RETRY_TIMEOUT_MS` e
+    /// `MAX_RETRY_TIMEOUT_MS`, con errore tradotto (T7.7) fuori
     /// intervallo.
     fn validate_retries(&self) -> Result<(), String> {
-        if self.retries > 10 {
-            return Err(format!(
-                "I tentativi aggiuntivi devono essere tra 0 e 10 (valore attuale: {}).",
-                self.retries
+        if self.retries > MAX_RETRIES {
+            return Err(i18n::tr_args(
+                "gui_prefs_err_retries_range",
+                &[
+                    ("min", &MIN_RETRIES.to_string()),
+                    ("max", &MAX_RETRIES.to_string()),
+                    ("value", &self.retries.to_string()),
+                ],
             ));
         }
-        if self.retry_timeout_ms == 0 || self.retry_timeout_ms > 600_000 {
-            return Err(format!(
-                "Il timeout dei tentativi aggiuntivi deve essere tra 1 e 600000 millisecondi (valore attuale: {}).",
-                self.retry_timeout_ms
+        if self.retry_timeout_ms < MIN_RETRY_TIMEOUT_MS
+            || self.retry_timeout_ms > MAX_RETRY_TIMEOUT_MS
+        {
+            return Err(i18n::tr_args(
+                "gui_prefs_err_retry_timeout_range",
+                &[
+                    ("min", &MIN_RETRY_TIMEOUT_MS.to_string()),
+                    ("max", &MAX_RETRY_TIMEOUT_MS.to_string()),
+                    ("value", &self.retry_timeout_ms.to_string()),
+                ],
             ));
         }
         Ok(())
@@ -177,10 +212,9 @@ impl Preferences {
         }
         match ports_spec::parse_ports(&self.probe_ports_text) {
             Ok(p) => Ok(p),
-            Err(ports_spec::PortParseError::Empty) => Err(
-                "Indica almeno una porta di rilevamento oppure disattiva il rilevamento TCP."
-                    .to_string(),
-            ),
+            Err(ports_spec::PortParseError::Empty) => {
+                Err(i18n::tr("gui_prefs_err_probe_ports_empty"))
+            }
             // Altri errori tradotti nella lingua in uso (T7.3).
             Err(e) => Err(i18n::describe_port_error(&e)),
         }
@@ -850,38 +884,75 @@ mod tests {
         assert_eq!(cfg.probe_ports, vec![80, 443]);
     }
 
+    /// Errori sui campi di rilevamento: il messaggio italiano e fissato
+    /// per il solo thread di test (`with_language`, T7.7).
     #[test]
     fn to_config_error_sui_campi_di_rilevamento() {
-        let base = Preferences::default();
-        // retries fuori intervallo (11).
-        let mut p = base.clone();
-        p.retries = 11;
-        assert!(p.to_config().is_err());
-        // retry_timeout_ms 0.
-        let mut p = base.clone();
-        p.retry_timeout_ms = 0;
-        assert!(p.to_config().is_err());
-        // Porte di rilevamento vuote con tcp_probe attivo: errore con il
-        // messaggio indicato dal task.
-        let mut p = base.clone();
-        p.probe_ports_text = String::new();
-        let err = p.to_config().expect_err("atteso errore");
-        assert!(
-            err.contains("Indica almeno una porta di rilevamento"),
-            "msg: {err}"
-        );
-        // Con tcp_probe false le porte vuote non sono un errore.
-        let mut p = base.clone();
-        p.tcp_probe = false;
-        p.probe_ports_text = String::new();
-        assert!(p.to_config().is_ok());
-        // Estremi validi: retries 0 e 10, retry_timeout 1 e 600000.
-        for (retries, timeout) in [(0, 1), (10, 600_000)] {
+        i18n::with_language("it", || {
+            let base = Preferences::default();
+            // retries fuori intervallo (11).
             let mut p = base.clone();
-            p.retries = retries;
-            p.retry_timeout_ms = timeout;
+            p.retries = 11;
+            assert!(p.to_config().is_err());
+            // retry_timeout_ms 0.
+            let mut p = base.clone();
+            p.retry_timeout_ms = 0;
+            assert!(p.to_config().is_err());
+            // Porte di rilevamento vuote con tcp_probe attivo: errore con il
+            // messaggio indicato dal task.
+            let mut p = base.clone();
+            p.probe_ports_text = String::new();
+            let err = p.to_config().expect_err("atteso errore");
+            assert!(
+                err.contains("Indica almeno una porta di rilevamento"),
+                "msg: {err}"
+            );
+            // Con tcp_probe false le porte vuote non sono un errore.
+            let mut p = base.clone();
+            p.tcp_probe = false;
+            p.probe_ports_text = String::new();
             assert!(p.to_config().is_ok());
-        }
+            // Estremi validi: retries 0 e 10, retry_timeout 1 e 600000.
+            for (retries, timeout) in [(0, 1), (10, 600_000)] {
+                let mut p = base.clone();
+                p.retries = retries;
+                p.retry_timeout_ms = timeout;
+                assert!(p.to_config().is_ok());
+            }
+        });
+    }
+
+    /// Messaggi di validazione in inglese (T7.7): i segnaposto `{min}`,
+    /// `{max}` e `{value}` sono riempiti dalle costanti del modulo, non
+    /// scritti a mano nel testo.
+    #[test]
+    fn to_config_messaggi_di_validazione_in_inglese() {
+        i18n::with_language("en", || {
+            let p = Preferences {
+                threads: 0,
+                ..Preferences::default()
+            };
+            let err = p.to_config().expect_err("atteso errore");
+            assert_eq!(
+                err,
+                format!(
+                    "The number of threads must be between 1 and {} (current value: 0).",
+                    MAX_THREADS
+                )
+            );
+            let p = Preferences {
+                retry_timeout_ms: 0,
+                ..Preferences::default()
+            };
+            let err = p.to_config().expect_err("atteso errore");
+            assert_eq!(
+                err,
+                format!(
+                    "The retry timeout must be between 1 and {} milliseconds (current value: 0).",
+                    MAX_RETRY_TIMEOUT_MS
+                )
+            );
+        });
     }
 
     #[test]

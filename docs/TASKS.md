@@ -420,7 +420,7 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
 - [x] T7.5 GUI, parte 1: campo `language` in `Settings`, scelta nelle Preferenze,
       menu e barra superiore
 - [x] T7.6 GUI, parte 2: tabella, filtri, finestra di esportazione
-- [ ] T7.7 GUI, parte 3: Preferenze, messaggi di stato, avvisi
+- [x] T7.7 GUI, parte 3: Preferenze, messaggi di stato, avvisi
 - [ ] T7.8 Test che ogni `tr("...")` del codice esiste in `en.toml`
 - [ ] T7.9 Documentazione per chi contribuisce (`docs/TRANSLATING.md` in italiano e
       inglese) e sezione nei README; esempio di lingua nuova passo per passo
