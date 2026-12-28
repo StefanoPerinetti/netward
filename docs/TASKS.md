@@ -384,3 +384,10 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         (API di egui 0.38, campo `ViewportInfo::app_id`); su Linux e il nome della
         classe/app_id che il dock abbina al file netward.desktop. Non verificabile
         qui: il dock di Linux non si puo provare su macOS
+- [x] T6.20 Test `ctrl_c_esce_con_codice_130_e_salva_il_file` affidabile su
+        Linux: target 127.0.0.0/16 con `--threads 1` (scansione lunga su ogni
+        piattaforma, prima su Linux la scansione finiva prima del SIGINT e il
+        test falliva con codice 0), attesa di 1000 ms prima del segnale e fino
+        a 3 tentativi solo se il processo muore per segnale (codice assente,
+        gestore Ctrl-C non ancora installato); asserzioni su 130 e intestazione
+        CSV invariate. Verifica reale: CI su Ubuntu

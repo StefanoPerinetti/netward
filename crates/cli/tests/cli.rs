@@ -208,28 +208,52 @@ fn probe_ports_vuota_errore() {
 #[cfg(unix)]
 #[test]
 fn ctrl_c_esce_con_codice_130_e_salva_il_file() {
-    let dir = tempdir().expect("tempdir");
-    let out = dir.path().join("out.csv");
-    let out_str = out.to_str().expect("percorso valido");
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_netward"))
-        .args(["127.0.0.0/20", "-q", "-o", out_str])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("spawn del binario");
-    // Si attende che la scansione sia in corso, poi si invia SIGINT.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let pid = child.id().to_string();
-    let _ = std::process::Command::new("kill")
-        .args(["-INT", &pid])
-        .status();
-    let status = child.wait().expect("wait del processo");
-    assert_eq!(status.code(), Some(130), "exit code atteso 130");
-    let content = std::fs::read_to_string(&out).expect("file di output creato");
-    assert!(
-        content.starts_with("ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"),
-        "intestazione CSV: {content}"
-    );
+    // Il tentativo si ripete fino a 3 volte SOLO se il processo termina
+    // senza codice di uscita (status.code() == None), cioe ucciso da un
+    // segnale: puo accadere se SIGINT arriva prima che il processo abbia
+    // installato il gestore di Ctrl-C. Se invece esce con un codice
+    // diverso da 130 (per esempio 0 perche la scansione e finita prima
+    // del segnale) il test fallisce subito: ripetere il tentativo
+    // maschererebbe un vero difetto del programma.
+    for attempt in 1..=3 {
+        let dir = tempdir().expect("tempdir");
+        let out = dir.path().join("out.csv");
+        let out_str = out.to_str().expect("percorso valido");
+        // 127.0.0.0/16 (65536 indirizzi) con --threads 1: la scansione
+        // dura a lungo su ogni piattaforma (su Linux il loopback risponde
+        // subito, ma 65536 host con un solo thread restano in elaborazione
+        // per secondi), cosi il SIGINT arriva sempre a scansione in corso.
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_netward"))
+            .args(["127.0.0.0/16", "--threads", "1", "-q", "-o", out_str])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn del binario");
+        // Si attende che la scansione sia in corso, poi si invia SIGINT.
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let pid = child.id().to_string();
+        let _ = std::process::Command::new("kill")
+            .args(["-INT", &pid])
+            .status();
+        let status = child.wait().expect("wait del processo");
+        let code = status.code();
+        if code.is_none() {
+            // Ucciso da un segnale (gestore non ancora installato): riprova.
+            continue;
+        }
+        assert_eq!(
+            code,
+            Some(130),
+            "tentativo {attempt}: exit code atteso 130, ottenuto {code:?}"
+        );
+        let content = std::fs::read_to_string(&out).expect("file di output creato");
+        assert!(
+            content.starts_with("ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"),
+            "intestazione CSV: {content}"
+        );
+        return;
+    }
+    panic!("processo ucciso da un segnale in tutti e 3 i tentativi");
 }
 
 /// --retries 0: tentativi extra disattivati, la scansione di 127.0.0.1
