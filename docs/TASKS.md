@@ -360,3 +360,13 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         e `cli/run.rs`; su Windows sparisce l'avviso "usa ulimit -n" e la
         concorrenza resta 200. Non verificabile qui: la verifica reale e sul PC
         Windows (nessun avviso di concorrenza ridotta)
+- [x] T6.17 Icona nel file netward-gui.exe su Windows: nuovo
+        `crates/gui/build.rs` con il crate `winresource` 0.1.34 (MIT), solo
+        build-dependency sul target Windows
+        (`[target.'cfg(windows)'.build-dependencies]`); incorpora
+        `assets/icon.ico` e imposta ProductName e FileDescription a "Netward";
+        `cargo:rerun-if-changed` sull'icona; su macOS e Linux il build script
+        non fa nulla. `cargo deny check` verde (version_check e toml,
+        dipendenze di winresource, entrambe MIT gia ammesse). Non verificabile
+        qui: la verifica reale e la CI su Windows e il pacchetto sul PC
+        (icona in Esplora risorse)
