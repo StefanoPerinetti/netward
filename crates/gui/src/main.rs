@@ -1,3 +1,6 @@
+// Nelle build release su Windows nasconde la finestra di console.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod settings;
 mod state;

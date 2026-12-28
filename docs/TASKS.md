@@ -338,3 +338,8 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         `save_file()` gira nel thread della UI (consigliato dalla
         documentazione rfd per le app con finestra). La finestra di sistema
         non e stata provata a mano: da provare dall'utente
+- [x] T6.14 Su Windows la GUI non apre una finestra di console:
+        `#![cfg_attr(all(windows, not(debug_assertions)),
+        windows_subsystem = "windows")]` come prima riga di
+        `crates/gui/src/main.rs` (solo build release su Windows). Non
+        verificabile qui: da provare su Windows
