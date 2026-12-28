@@ -8,6 +8,8 @@ const RESERVED_FDS: u64 = 64;
 /// Tetto massimo fino al quale si prova ad alzare il limite soft dei file
 /// descriptor. Su macOS il limite hard puo risultare illimitato ma il valore
 /// accettato dal sistema e minore (vedi `kern.maxfilesperproc`).
+/// Usata solo dal codice Unix (vedi `raise_fd_limit`).
+#[cfg(unix)]
 const FD_LIMIT_CEILING: u64 = 10240;
 
 /// True se l'errore indica file descriptor esauriti: EMFILE (24, troppi file

@@ -307,6 +307,10 @@ mod tests {
     use std::path::PathBuf;
     use tokio_util::sync::CancellationToken;
 
+    /// Timeout per i test che aspettano un rifiuto di connessione: su
+    /// Windows il rifiuto arriva dopo circa 2 s (ritrasmissione del SYN).
+    const REFUSED_TIMEOUT_MS: u64 = if cfg!(windows) { 5000 } else { 1000 };
+
     fn context(timeout_ms: u64, ports: Vec<u16>) -> ScanContext {
         ScanContext {
             config: ScanConfig {
@@ -398,8 +402,15 @@ mod tests {
     #[tokio::test]
     async fn fallback_tcp_rifiuto_connessione_conta_come_vivo() {
         // Su 127.0.0.1:7 nessuno ascolta: "connection refused" = host vivo.
-        let ctx = context(1000, vec![7]);
-        let value = tcp_fallback(Ipv4Addr::LOCALHOST, &ctx, Duration::from_millis(1000)).await;
+        // Su Windows il rifiuto arriva dopo circa 2 s (il SYN viene
+        // ritrasmesso dopo l'RST): il timeout e piu largo (REFUSED_TIMEOUT_MS).
+        let ctx = context(REFUSED_TIMEOUT_MS, vec![7]);
+        let value = tcp_fallback(
+            Ipv4Addr::LOCALHOST,
+            &ctx,
+            Duration::from_millis(REFUSED_TIMEOUT_MS),
+        )
+        .await;
         assert!(matches!(value, FetchValue::Alive { .. }));
     }
 
@@ -416,6 +427,8 @@ mod tests {
 
     /// b. Porta chiusa su 127.0.0.1: la connect viene rifiutata e l'host
     /// conta comunque come vivo (verificato sulla sola sonda TCP).
+    /// Su Windows il rifiuto arriva dopo circa 2 s (il SYN viene ritrasmesso
+    /// dopo l'RST): il timeout e piu largo (REFUSED_TIMEOUT_MS).
     #[tokio::test]
     async fn sonda_tcp_porta_chiusa_rifiutata_conta_come_vivo() {
         // Bind e rilascio immediato: la porta resta chiusa, la connect e
@@ -425,8 +438,13 @@ mod tests {
             drop(listener);
             port
         };
-        let ctx = context_with_probe(1000, vec![7], true, vec![port]);
-        let outcome = tcp_probe(Ipv4Addr::LOCALHOST, &ctx, Duration::from_millis(1000)).await;
+        let ctx = context_with_probe(REFUSED_TIMEOUT_MS, vec![7], true, vec![port]);
+        let outcome = tcp_probe(
+            Ipv4Addr::LOCALHOST,
+            &ctx,
+            Duration::from_millis(REFUSED_TIMEOUT_MS),
+        )
+        .await;
         assert!(
             outcome.alive.is_some(),
             "connessione rifiutata deve contare come vivo"

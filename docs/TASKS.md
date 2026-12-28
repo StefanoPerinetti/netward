@@ -288,3 +288,11 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
       cio che fallisce. Punti noti: MAC letto con `/usr/sbin/arp` (solo macOS),
       ping ICMP con socket DGRAM (Linux richiede `ping_group_range`, Windows
       non lo ha in questa forma). Poi workflow di release con i binari
+  - [x] T6.10b Due test di `ping.rs` fallivano su Windows (rifiuto di
+        connessione alla porta chiusa di 127.0.0.1 che arriva dopo circa 2 s,
+        oltre il timeout di 1000 ms): timeout dei test alzato a 5000 ms solo su
+        Windows (`REFUSED_TIMEOUT_MS`); nessun cambiamento di comportamento del
+        programma. Inoltre `FD_LIMIT_CEILING` (limits.rs) marcata `#[cfg(unix)]`
+        per il warning "never used" su piattaforme non Unix. Verificare con la
+        CI su Windows; se i due test ancora falliscono, la causa non e il solo
+        timeout
