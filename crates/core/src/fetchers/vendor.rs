@@ -9,6 +9,7 @@
 
 use crate::{
     fetcher::{Fetcher, ScanContext},
+    i18n::VALUE_PRIVATE_MAC,
     result::FetchValue,
 };
 use async_trait::async_trait;
@@ -113,11 +114,11 @@ fn database() -> &'static Oui {
 }
 
 /// Traduce un MAC nel valore da restituire: MAC localmente amministrato ->
-/// testo "(MAC privato/casuale)"; vendor noto -> nome del vendor; altrimenti
-/// `NotAvailable`. Funzione pura, testabile senza rete.
+/// testo neutro `i18n::VALUE_PRIVATE_MAC`; vendor noto -> nome del vendor;
+/// altrimenti `NotAvailable`. Funzione pura, testabile senza rete.
 fn value_for_mac(mac: &str) -> FetchValue {
     if is_locally_administered(mac) {
-        return FetchValue::Text("(MAC privato/casuale)".to_string());
+        return FetchValue::Text(VALUE_PRIVATE_MAC.to_string());
     }
     match database().vendor(mac) {
         Some(name) => FetchValue::Text(name.to_string()),
@@ -138,9 +139,9 @@ impl Fetcher for VendorFetcher {
     /// Chiama `resolve_mac` (tabella ARP condivisa, vedi `mac`) con timeout
     /// `ctx.config.timeout_ms` e rispetto del CancellationToken. Senza MAC
     /// (o su cancellazione) ritorna `NotAvailable`; con un MAC localmente
-    /// amministrato ritorna il testo "(MAC privato/casuale)"; con un vendor
-    /// noto il suo nome; prefisso sconosciuto -> `NotAvailable`. Non va mai
-    /// in panic.
+    /// amministrato ritorna il testo neutro `i18n::VALUE_PRIVATE_MAC`; con un
+    /// vendor noto il suo nome; prefisso sconosciuto -> `NotAvailable`. Non va
+    /// mai in panic.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
         // `biased` con la cancellazione per prima: alla cancellazione si
@@ -276,11 +277,11 @@ mod tests {
     fn value_mac_localmente_amministrato_testo_privato() {
         assert_eq!(
             value_for_mac("02:00:00:00:00:01"),
-            FetchValue::Text("(MAC privato/casuale)".to_string())
+            FetchValue::Text(VALUE_PRIVATE_MAC.to_string())
         );
         assert_eq!(
             value_for_mac("a2:bb:cc:dd:ee:ff"),
-            FetchValue::Text("(MAC privato/casuale)".to_string())
+            FetchValue::Text(VALUE_PRIVATE_MAC.to_string())
         );
     }
 
@@ -372,7 +373,7 @@ mod tests {
     }
 
     /// b. MAC localmente amministrato (2:0:0:0:0:1) nel file: il vendor e
-    /// "(MAC privato/casuale)".
+    /// il testo neutro `i18n::VALUE_PRIVATE_MAC`.
     #[tokio::test]
     async fn fetch_arp_file_mac_privato() {
         let path = unique_arp_file("vendor-private");
@@ -383,7 +384,7 @@ mod tests {
         .expect("scrittura file ARP");
         let ctx = context_with_arp_file(1000, path.clone());
         let value = VendorFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
-        assert_eq!(value, FetchValue::Text("(MAC privato/casuale)".to_string()));
+        assert_eq!(value, FetchValue::Text(VALUE_PRIVATE_MAC.to_string()));
         let _ = std::fs::remove_file(&path);
     }
 

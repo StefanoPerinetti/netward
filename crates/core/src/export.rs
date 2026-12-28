@@ -225,12 +225,12 @@ mod tests {
         String::from_utf8(buffer).expect("output valido in UTF-8")
     }
 
-    /// Host con ping in errore (errore di risorse, es. troppi file aperti).
+    /// Host con ping in errore (errore di risorse, es. `i18n::ERROR_FD_EXHAUSTED`).
     fn error_host(ip: [u8; 4]) -> HostResult {
         let mut values = BTreeMap::new();
         values.insert(
             "ping".to_string(),
-            FetchValue::Error("troppi file aperti".to_string()),
+            FetchValue::Error(crate::i18n::ERROR_FD_EXHAUSTED.to_string()),
         );
         HostResult {
             ip: IpAddr::from(ip),
@@ -390,5 +390,35 @@ mod tests {
         let results = vec![error_host([192, 168, 1, 5])];
         let txt = export_to_string(&results, ExportFormat::Txt);
         assert_eq!(txt, "192.168.1.5  errore\n");
+    }
+
+    /// I valori neutri del core (T7.2) finiscono nei file esportati cosi
+    /// come sono, senza traduzione: CSV e JSON contengono il testo inglese.
+    #[test]
+    fn export_scrive_i_valori_neutri_non_tradotti() {
+        let mut values = BTreeMap::new();
+        values.insert(
+            "ping".to_string(),
+            FetchValue::Error(crate::i18n::ERROR_FD_EXHAUSTED.to_string()),
+        );
+        values.insert(
+            "vendor".to_string(),
+            FetchValue::Text(crate::i18n::VALUE_PRIVATE_MAC.to_string()),
+        );
+        let results = vec![HostResult {
+            ip: IpAddr::from([192, 168, 1, 5]),
+            values,
+        }];
+        let csv = export_to_string(&results, ExportFormat::Csv);
+        assert!(csv.contains(crate::i18n::VALUE_PRIVATE_MAC), "csv: {csv}");
+        let json = export_to_string(&results, ExportFormat::Json);
+        assert!(
+            json.contains(crate::i18n::VALUE_PRIVATE_MAC),
+            "json: {json}"
+        );
+        assert!(
+            json.contains(crate::i18n::ERROR_FD_EXHAUSTED),
+            "json: {json}"
+        );
     }
 }

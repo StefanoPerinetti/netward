@@ -1,6 +1,7 @@
 use crate::{
     config::ScanConfig,
     fetcher::{Fetcher, ScanContext},
+    i18n::{ERROR_FD_EXHAUSTED, ERROR_RESOURCES_EXHAUSTED},
     limits,
     result::FetchValue,
 };
@@ -126,9 +127,7 @@ async fn probe_once(ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> Fet
         ProbeOutcome::Alive(rtt_ms) => FetchValue::Alive { rtt_ms },
         ProbeOutcome::TimedOut => FetchValue::Dead,
         ProbeOutcome::SocketUnavailable => tcp_fallback(ipv4, ctx, timeout).await,
-        ProbeOutcome::ResourceExhausted => {
-            FetchValue::Error("risorse di sistema esaurite".to_string())
-        }
+        ProbeOutcome::ResourceExhausted => FetchValue::Error(ERROR_RESOURCES_EXHAUSTED.to_string()),
     }
 }
 
@@ -170,10 +169,10 @@ fn combine_outcomes(icmp: ProbeOutcome, tcp: TcpProbeOutcome) -> FetchValue {
         return FetchValue::Alive { rtt_ms };
     }
     if matches!(icmp, ProbeOutcome::ResourceExhausted) {
-        return FetchValue::Error("risorse di sistema esaurite".to_string());
+        return FetchValue::Error(ERROR_RESOURCES_EXHAUSTED.to_string());
     }
     if tcp.fd_exhausted {
-        return FetchValue::Error("troppi file aperti".to_string());
+        return FetchValue::Error(ERROR_FD_EXHAUSTED.to_string());
     }
     FetchValue::Dead
 }
@@ -285,7 +284,7 @@ async fn tcp_fallback(ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> F
                 return FetchValue::Alive { rtt_ms }
             }
             Some(Err(error)) if limits::is_fd_exhausted(&error) => {
-                return FetchValue::Error("troppi file aperti".to_string());
+                return FetchValue::Error(ERROR_FD_EXHAUSTED.to_string());
             }
             _ => continue, // timeout o altro errore: prova la porta successiva
         }

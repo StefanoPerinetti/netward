@@ -12,6 +12,7 @@
 //! - i segnaposto hanno la forma `{nome}` e sono gli stessi in ogni lingua;
 //! - nessuna funzione va mai in panic.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -30,6 +31,17 @@ const DEFAULT_INDEX: usize = 0;
 
 /// Lingua in uso: indice nel registro `LOCALES`.
 static CURRENT: AtomicUsize = AtomicUsize::new(DEFAULT_INDEX);
+
+/// Marcatore neutro per i MAC localmente amministrati (privati/casuali):
+/// valore scritto dal core e dai file esportati; si traduce solo quando
+/// viene mostrato a video (vedi `localize_value`).
+pub const VALUE_PRIVATE_MAC: &str = "(private/random MAC)";
+
+/// Testo neutro di errore per file descriptor esauriti (valore del core).
+pub const ERROR_FD_EXHAUSTED: &str = "too many open files";
+
+/// Testo neutro di errore per risorse di sistema esaurite (valore del core).
+pub const ERROR_RESOURCES_EXHAUSTED: &str = "system resources exhausted";
 
 /// Imposta la lingua in uso. Il codice viene normalizzato (vedi
 /// `normalize_code`); restituisce `false` se la lingua non e nel registro,
@@ -66,6 +78,32 @@ pub fn tr(key: &str) -> String {
 /// Come `tr`, con la sostituzione dei segnaposto `{nome}`.
 pub fn tr_args(key: &str, args: &[(&str, &str)]) -> String {
     tr_args_in(current_language(), key, args)
+}
+
+/// Se `value` e uno dei valori neutri noti (vedi le costanti del modulo)
+/// lo traduce nella lingua in uso; altrimenti lo restituisce invariato.
+/// Si usa solo per mostrare i valori a video: export e JSON scrivono il
+/// valore neutro.
+pub fn localize_value(value: &str) -> Cow<'_, str> {
+    localize_value_in(current_language(), value)
+}
+
+/// Come `localize_value`, con la lingua indicata esplicitamente; usata
+/// nei test per non toccare lo stato globale.
+fn localize_value_in<'a>(lang: &str, value: &'a str) -> Cow<'a, str> {
+    let key = if value == VALUE_PRIVATE_MAC {
+        Some("value_private_mac")
+    } else if value == ERROR_FD_EXHAUSTED {
+        Some("error_fd_exhausted")
+    } else if value == ERROR_RESOURCES_EXHAUSTED {
+        Some("error_resources_exhausted")
+    } else {
+        None
+    };
+    match key {
+        Some(key) => Cow::Owned(tr_in(lang, key)),
+        None => Cow::Borrowed(value),
+    }
 }
 
 /// Traduce una chiave in una lingua data, senza toccare lo stato globale.
@@ -297,6 +335,46 @@ mod tests {
     }
 
     #[test]
+    fn localize_value_in_traduce_i_valori_neutri_noti() {
+        assert_eq!(
+            localize_value_in("en", VALUE_PRIVATE_MAC),
+            "(private/random MAC)"
+        );
+        assert_eq!(
+            localize_value_in("it", VALUE_PRIVATE_MAC),
+            "(MAC privato/casuale)"
+        );
+        assert_eq!(
+            localize_value_in("en", ERROR_FD_EXHAUSTED),
+            "too many open files"
+        );
+        assert_eq!(
+            localize_value_in("it", ERROR_FD_EXHAUSTED),
+            "troppi file aperti"
+        );
+        assert_eq!(
+            localize_value_in("en", ERROR_RESOURCES_EXHAUSTED),
+            "system resources exhausted"
+        );
+        assert_eq!(
+            localize_value_in("it", ERROR_RESOURCES_EXHAUSTED),
+            "risorse di sistema esaurite"
+        );
+    }
+
+    #[test]
+    fn localize_value_in_valore_sconosciuto_resta_invariato() {
+        // Valore non noto: restituito invariato e "in prestito" (nessuna
+        // allocazione).
+        let sconosciuto = "Apple, Inc.";
+        assert_eq!(localize_value_in("it", sconosciuto), sconosciuto);
+        assert!(matches!(
+            localize_value_in("it", sconosciuto),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
     fn chiave_mancante_ripiego_sull_inglese_poi_la_chiave() {
         // lingua sconosciuta: ripiego sull'inglese
         assert_eq!(tr_in("xx", "i18n_selftest_hello"), "Hello");
@@ -361,11 +439,14 @@ mod tests {
             tr_args("i18n_selftest_count", &[("count", "3")]),
             "Elementi: 3"
         );
+        // localize_value usa la lingua in uso
+        assert_eq!(localize_value(ERROR_FD_EXHAUSTED), "troppi file aperti");
         // codice sconosciuto: false e nessuna modifica
         assert!(!set_language("xx"));
         assert_eq!(current_language(), "it");
         // ripristino per gli altri test
         assert!(set_language("en"));
         assert_eq!(current_language(), "en");
+        assert_eq!(localize_value(ERROR_FD_EXHAUSTED), "too many open files");
     }
 }

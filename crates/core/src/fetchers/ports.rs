@@ -10,6 +10,7 @@
 use crate::{
     fetcher::{Fetcher, ScanContext},
     fetchers::port_cache::{PortCache, PortScan},
+    i18n::ERROR_FD_EXHAUSTED,
     limits,
     result::FetchValue,
 };
@@ -127,7 +128,7 @@ impl Fetcher for PortsFetcher {
         }
         match outcome {
             ScanOutcome::Open(open) => FetchValue::OpenPorts(open),
-            ScanOutcome::FdExhausted => FetchValue::Error("troppi file aperti".to_string()),
+            ScanOutcome::FdExhausted => FetchValue::Error(ERROR_FD_EXHAUSTED.to_string()),
         }
     }
 }

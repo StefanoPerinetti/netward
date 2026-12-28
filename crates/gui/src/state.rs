@@ -1,6 +1,6 @@
 use netward_core::{
     config::ScanConfig,
-    ports_spec,
+    i18n, ports_spec,
     result::{FetchValue, HostResult, ScanEvent},
 };
 use std::cmp::Ordering;
@@ -531,7 +531,9 @@ pub fn cell_text(r: &HostResult, col: Column) -> String {
             }
         }
         Column::Mac => text_cell(r, "mac"),
-        Column::Vendor => text_cell(r, "vendor"),
+        // Solo la colonna Vendor traduce i valori neutri noti (T7.2):
+        // la traduzione e solo per la visualizzazione.
+        Column::Vendor => i18n::localize_value(&text_cell(r, "vendor")).into_owned(),
         Column::Banner => text_cell(r, "banner"),
     }
 }
@@ -597,12 +599,12 @@ mod tests {
         s
     }
 
-    /// Host con ping in errore (errore di risorse, es. troppi file aperti).
+    /// Host con ping in errore (errore di risorse, es. `i18n::ERROR_FD_EXHAUSTED`).
     fn error_host(ip: &str) -> HostResult {
         let mut values = BTreeMap::new();
         values.insert(
             "ping".to_string(),
-            FetchValue::Error("troppi file aperti".to_string()),
+            FetchValue::Error(i18n::ERROR_FD_EXHAUSTED.to_string()),
         );
         HostResult {
             ip: ip.parse().unwrap(),
@@ -1117,6 +1119,26 @@ mod tests {
         };
         assert_eq!(cell_text(&r2, Column::Mac), "-");
         assert_eq!(cell_text(&r2, Column::Vendor), "-");
+    }
+
+    /// La colonna Vendor traduce i valori neutri noti (T7.2); le altre
+    /// colonne (per esempio MAC) mantengono il valore neutro. La lingua in
+    /// uso viene cambiata temporaneamente in italiano e ripristinata in
+    /// inglese (resta "en" fino a T7.4/T7.5); gli altri test non usano i
+    /// marcatori neutri, quindi il cambio non li riguarda.
+    #[test]
+    fn cell_text_vendor_traduce_solo_la_colonna_vendor() {
+        assert!(i18n::set_language("it"));
+        let r = host_con_testi(
+            "10.0.0.1",
+            Some(i18n::VALUE_PRIVATE_MAC),
+            Some(i18n::VALUE_PRIVATE_MAC),
+            None,
+        );
+        // Vendor tradotto, MAC invariato (localize solo per Vendor).
+        assert_eq!(cell_text(&r, Column::Vendor), "(MAC privato/casuale)");
+        assert_eq!(cell_text(&r, Column::Mac), "(private/random MAC)");
+        assert!(i18n::set_language("en"));
     }
 
     #[test]

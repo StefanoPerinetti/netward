@@ -2,6 +2,7 @@ use crate::args::OutFormat;
 use comfy_table::Table;
 use netward_core::{
     export::{export, ExportFormat},
+    i18n,
     result::{FetchValue, HostResult},
 };
 use std::io::Write;
@@ -103,9 +104,11 @@ fn mac_cell(result: &HostResult) -> String {
     text_cell(result, "mac")
 }
 
-/// Vendor del MAC; "-" se non disponibile.
+/// Vendor del MAC; "-" se non disponibile. I valori neutri noti del core
+/// (T7.2) vengono tradotti solo per la visualizzazione (vedi
+/// `i18n::localize_value`); l'export scrive il valore neutro.
 fn vendor_cell(result: &HostResult) -> String {
-    text_cell(result, "vendor")
+    i18n::localize_value(&text_cell(result, "vendor")).into_owned()
 }
 
 /// Banner del servizio; "-" se non disponibile. Un testo piu lungo di
@@ -410,6 +413,31 @@ mod tests {
         assert_eq!(rows[0][5], "aa:bb:cc:dd:ee:ff");
         assert_eq!(rows[0][6], "Apple");
         assert_eq!(rows[0][7], "80: nginx");
+    }
+
+    /// La colonna Vendor traduce i valori neutri noti solo per la
+    /// visualizzazione (T7.2); la colonna MAC mantiene il valore neutro. La
+    /// lingua in uso viene cambiata temporaneamente in italiano e
+    /// ripristinata in inglese (resta "en" fino a T7.4/T7.5).
+    #[test]
+    fn vendor_tradotto_solo_nella_colonna_vendor() {
+        assert!(i18n::set_language("it"));
+        let results = vec![result(
+            [10, 0, 0, 1],
+            vec![
+                ("ping", FetchValue::Alive { rtt_ms: 1 }),
+                ("mac", FetchValue::Text(i18n::VALUE_PRIVATE_MAC.to_string())),
+                (
+                    "vendor",
+                    FetchValue::Text(i18n::VALUE_PRIVATE_MAC.to_string()),
+                ),
+            ],
+        )];
+        let rows = format_rows(&results, true);
+        // Vendor tradotto per il display, MAC invariato.
+        assert_eq!(rows[0][6], "(MAC privato/casuale)");
+        assert_eq!(rows[0][5], "(private/random MAC)");
+        assert!(i18n::set_language("en"));
     }
 
     #[test]

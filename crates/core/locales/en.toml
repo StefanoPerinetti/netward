@@ -1,3 +1,7 @@
 # Chiavi di prova del modulo i18n (T7.1): si tolgono in T7.10.
 i18n_selftest_hello = "Hello"
 i18n_selftest_count = "Items: {count}"
+# Valori neutri del core (T7.2): il testo e la costante in i18n.rs.
+value_private_mac = "(private/random MAC)"
+error_fd_exhausted = "too many open files"
+error_resources_exhausted = "system resources exhausted"

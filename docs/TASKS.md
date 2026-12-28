@@ -404,7 +404,7 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       `sys-locale`), file `crates/core/locales/en.toml` e `it.toml` con poche chiavi
       di prova; dipendenze `toml` e `sys-locale` in `core`; test (chiavi uguali tra le
       lingue, segnaposto, ripiego sull'inglese)
-- [ ] T7.2 Valori del core neutri: `(private/random MAC)`, `too many open files`,
+- [x] T7.2 Valori del core neutri: `(private/random MAC)`, `too many open files`,
       `system resources exhausted` come costanti; `i18n::localize_value`; aggiorna
       core, GUI e CLI che li mostrano e i test; export invariato tranne i valori
 - [ ] T7.3 Errori: `Display` in inglese per `CoreError` e derivati, `i18n::describe_error`

@@ -355,7 +355,7 @@ mod tests {
         let ping = FakeFetcher::new(
             "ping",
             1,
-            FetchValue::Error("troppi file aperti".to_string()),
+            FetchValue::Error(crate::i18n::ERROR_FD_EXHAUSTED.to_string()),
         );
         let ports = FakeFetcher::new("ports", 1, FetchValue::OpenPorts(vec![22]));
         let ports_calls = ports.calls.clone();
