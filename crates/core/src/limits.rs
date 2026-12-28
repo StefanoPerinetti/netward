@@ -69,6 +69,25 @@ pub fn raise_fd_limit() -> Option<u64> {
     None
 }
 
+/// Limite di file descriptor effettivo da usare per calcolare la
+/// concorrenza: su Unix il limite soft attuale (RLIMIT_NOFILE), con il
+/// predefinito 256 se non determinabile. Su piattaforme non Unix (Windows)
+/// non esiste RLIMIT_NOFILE: si ritorna `u64::MAX`, cioe nessun limite di
+/// file da rispettare, per non ridurre la concorrenza senza motivo.
+#[cfg(unix)]
+pub fn effective_fd_limit() -> u64 {
+    current_fd_limit().unwrap_or(256)
+}
+
+/// Limite di file descriptor effettivo da usare per calcolare la
+/// concorrenza. Su piattaforme non Unix (Windows) non esiste un limite di
+/// file descriptor (nessun RLIMIT_NOFILE): si ritorna `u64::MAX`, cioe
+/// nessun limite da rispettare.
+#[cfg(not(unix))]
+pub fn effective_fd_limit() -> u64 {
+    u64::MAX
+}
+
 /// Calcola quante host possono essere scansionate in parallelo senza
 /// esaurire i file descriptor. `requested` e il numero di host desiderato,
 /// `fd_limit` il limite di file del processo, `ports_in_parallel` le connect
@@ -169,5 +188,29 @@ mod tests {
     fn limiti_di_file_non_determinabili_su_piattaforme_non_unix() {
         assert_eq!(current_fd_limit(), None);
         assert_eq!(raise_fd_limit(), None);
+    }
+
+    /// Con limite illimitato (u64::MAX, come su Windows) la concorrenza
+    /// non viene ridotta: il risultato e al massimo `requested`, senza
+    /// overflow nel calcolo `fd_limit - RESERVED_FDS`.
+    #[test]
+    fn safe_concurrency_con_limite_illimitato_restituisce_requested() {
+        assert_eq!(safe_concurrency(200, u64::MAX, 11), 200);
+    }
+
+    /// Su piattaforme non Unix non esiste un limite di file: il limite
+    /// effettivo e illimitato (nessun RLIMIT_NOFILE da rispettare).
+    #[cfg(not(unix))]
+    #[test]
+    fn effective_fd_limit_su_non_unix_e_illimitato() {
+        assert_eq!(effective_fd_limit(), u64::MAX);
+    }
+
+    /// Su Unix il limite effettivo e sempre positivo (limite attuale o
+    /// predefinito 256).
+    #[cfg(unix)]
+    #[test]
+    fn effective_fd_limit_su_unix_e_positivo() {
+        assert!(effective_fd_limit() > 0);
     }
 }

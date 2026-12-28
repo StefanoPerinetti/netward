@@ -58,7 +58,7 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
     // Avviso di concorrenza ridotta per il limite di file aperti: il
     // tracing::warn! del core non e visibile (manca un subscriber), quindi
     // lo si riporta su stderr (soppresso con --quiet).
-    let limit = limits::current_fd_limit().unwrap_or(256);
+    let limit = limits::effective_fd_limit();
     let probe_fds = if config.tcp_probe {
         config.probe_ports.len()
     } else {

@@ -352,3 +352,11 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
   - [x] T6.15-bis Rimosso l'import inutilizzato `std::os::windows::process::CommandExt`
         da `run_command` di `fetchers/arp_table.rs`: usa il metodo creation_flags
         di tokio, nessun import di CommandExt
+- [x] T6.16 Su Windows la concorrenza non e ridotta per un limite di file che
+        non esiste: nuova funzione `limits::effective_fd_limit()` (su Unix il
+        limite soft attuale o 256; su piattaforme non Unix `u64::MAX`, nessun
+        limite da rispettare), usata al posto di
+        `current_fd_limit().unwrap_or(256)` in `scanner.rs` (start_scan e test)
+        e `cli/run.rs`; su Windows sparisce l'avviso "usa ulimit -n" e la
+        concorrenza resta 200. Non verificabile qui: la verifica reale e sul PC
+        Windows (nessun avviso di concorrenza ridotta)

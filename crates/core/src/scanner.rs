@@ -44,7 +44,7 @@ pub fn start_scan(
     // di sistema (file aperti) che darebbero risultati sbagliati. Il calcolo
     // copre anche le sonde di rilevamento TCP: per ogni host si contano
     // al massimo max(ports, probe_ports) connect simultanee.
-    let limit = limits::current_fd_limit().unwrap_or(256);
+    let limit = limits::effective_fd_limit();
     let probe_fds = if config.tcp_probe {
         config.probe_ports.len()
     } else {
@@ -296,7 +296,7 @@ mod tests {
     async fn concorrenza_osservata_non_supera_safe_concurrency() {
         // Stesso limite usato da start_scan: la concorrenza massima osservata
         // non deve superare safe_concurrency calcolato con quel limite.
-        let limit = limits::current_fd_limit().unwrap_or(256);
+        let limit = limits::effective_fd_limit();
         let cfg = config(200, true);
         let expected = limits::safe_concurrency(cfg.max_concurrency, limit, cfg.ports.len());
         let ping = FakeFetcher::new("ping", 20, FetchValue::Alive { rtt_ms: 1 });
