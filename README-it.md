@@ -16,6 +16,32 @@ Scanner di rete per IPv4 in Rust, nello stile di Angry IP Scanner: scansiona int
 - Interfaccia grafica con tabella in streaming, ordinamento, filtro per host vivi, ricerca, colonne selezionabili e ridimensionabili, preferenze salvate su file.
 - Pensato per dare risultati affidabili: se il sistema esaurisce i file aperti, Netward riduce la concorrenza e segnala gli host non verificati invece di dichiararli morti.
 
+## Scarica
+
+I pacchetti pronti sono nella [pagina delle release](https://github.com/StefanoPerinetti/netward/releases). Ogni archivio contiene `netward` (riga di comando), `netward-gui` (interfaccia grafica), le licenze e questi README. Accanto a ogni archivio c'è un file `.sha256` per controllare il download.
+
+| Sistema | File |
+|---|---|
+| macOS (Apple silicon) | `Netward-<versione>-macos-arm64.zip` |
+| Windows (64 bit) | `Netward-<versione>-windows-x86_64.zip` |
+| Linux (64 bit) | `Netward-<versione>-linux-x86_64.tar.gz` |
+
+Per un Mac Intel compila dai sorgenti (vedi [Compilare](#compilare)).
+
+**macOS.** Decomprimi e trascina `Netward.app` in Applicazioni. L'app è firmata solo in modo *ad-hoc*, quindi su un altro Mac il primo avvio viene bloccato: **tasto destro > Apri**, oppure da Terminale `xattr -cr Netward.app`.
+
+**Windows.** Decomprimi e avvia `netward-gui.exe`. I programmi non sono firmati, quindi SmartScreen può mostrare "Windows ha protetto il PC": premi **Ulteriori informazioni** e poi **Esegui comunque**. Il programma a riga di comando si usa da PowerShell: `.\netward.exe 192.168.1.0/24`.
+
+**Linux.** Estrai con `tar xzf Netward-*-linux-x86_64.tar.gz`, poi avvia `./netward-gui` oppure `./netward`. Per aggiungere Netward al menu delle applicazioni e al dock esegui `./install-desktop.sh` dalla cartella estratta (scrive solo nella tua cartella personale; `./install-desktop.sh --uninstall` lo rimuove). Il pacchetto è compilato su Ubuntu 22.04, quindi serve un sistema recente almeno quanto quello (glibc 2.35). L'interfaccia grafica usa le librerie di un normale desktop (X11 o Wayland, OpenGL, xkbcommon), di solito già installate; su un sistema Debian o Ubuntu minimale:
+
+```bash
+sudo apt install libxkbcommon0 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libgl1
+```
+
+La finestra per salvare dell'interfaccia grafica usa il portale del desktop (`xdg-desktop-portal`), presente nelle distribuzioni desktop più comuni.
+
+Per controllare un download: `sha256sum -c <file>.sha256` (Linux), `shasum -a 256 -c <file>.sha256` (macOS), oppure `Get-FileHash <file> -Algorithm SHA256` in PowerShell (Windows) e confronta con il file `.sha256`.
+
 ## Compilare
 
 Serve una versione recente di Rust (`rustc --version`; installa con [rustup](https://rustup.rs)).
@@ -28,7 +54,7 @@ cargo build --release
 
 I programmi si trovano in `target/release/`: `netward` (riga di comando) e `netward-gui` (interfaccia grafica).
 
-Netward è sviluppato e provato su **macOS**. Il codice è pensato per essere portabile, ma Linux e Windows non sono stati verificati.
+Netward è sviluppato su macOS e provato su macOS (Apple silicon), Windows 11 e Ubuntu 26.04 LTS. Altri sistemi e distribuzioni dovrebbero funzionare ma non sono stati verificati.
 
 ## Uso da riga di comando
 
@@ -99,7 +125,7 @@ Il rilevamento è pensato per chi cerca gli indirizzi liberi: preferisce segnala
 - **Host che non rispondono a nulla.** Un dispositivo spento o in sospensione profonda, che non risponde né a ICMP, né a TCP, né all'ARP, risulta libero. Su Wi-Fi alcuni telefoni rispondono solo a tratti: se ne manca qualcuno, prova `--retries 4` oppure `-t 2000`. Il numero di host trovati può variare di poco da una scansione all'altra.
 - **La tabella ARP può essere vecchia.** Un host appena spento può restare nella tabella del sistema per qualche minuto e risultare ancora vivo. Funziona solo per gli host della stessa rete locale.
 - **Solo IPv4.**
-- **Tabella ARP su macOS 27.** Apple ha limitato la lettura della tabella ARP: un programma senza un'identità riconosciuta (come Netward costruito dai sorgenti) la vede vuota, quindi il riconoscimento tramite ARP e le colonne MAC e Vendor non funzionano. Lo stesso vale per i programmi che lancia. Soluzione: da Terminale salva la tabella con `arp -an > /tmp/arp.txt` subito dopo una scansione e rilancia con `--arp-file /tmp/arp.txt`. Verificato: su macOS 26 la tabella si legge senza problemi; su Linux e Windows la lettura è prevista ma non ancora provata.
+- **Tabella ARP su macOS 27.** Apple ha limitato la lettura della tabella ARP: un programma senza un'identità riconosciuta (come Netward costruito dai sorgenti) la vede vuota, quindi il riconoscimento tramite ARP e le colonne MAC e Vendor non funzionano. Lo stesso vale per i programmi che lancia. Soluzione: da Terminale salva la tabella con `arp -an > /tmp/arp.txt` subito dopo una scansione e rilancia con `--arp-file /tmp/arp.txt`. Verificato: su macOS 26, Windows e Linux la tabella si legge senza problemi.
 - **MAC privati.** iPhone, iPad e molti Mac usano un indirizzo casuale per ogni rete: la colonna Vendor mostra `(MAC privato/casuale)`, perché il produttore non si può ricavare.
 - **Banner:** solo HTTP in chiaro e servizi che parlano per primi (SSH, FTP, SMTP...). Le porte HTTPS non sono sondate.
 - **Il tempo di una scansione è dominato dai timeout degli host che non rispondono.** Con i valori predefiniti un indirizzo libero costa circa 7 secondi (1 + 3 + 3, per i tentativi aggiuntivi): una `/24` si scandisce in circa 15 secondi; una `/16` con 200 host in parallelo richiede circa 40 minuti, ridotti a circa 5 minuti e mezzo con `--retries 0`.
@@ -108,7 +134,7 @@ Il rilevamento è pensato per chi cerca gli indirizzi liberi: preferisce segnala
 ## Cosa invia Netward
 
 - Un ping ICMP a ogni indirizzo e, in parallelo, connessioni TCP alle porte di rilevamento (rifiutate o accettate, senza inviare dati); per gli host che non rispondono, fino a 2 tentativi aggiuntivi.
-- La lettura della tabella ARP del sistema (macOS: `/usr/sbin/arp -an`; Linux: `/proc/net/arp`; Windows: `ARP.EXE -a`, non ancora provato).
+- La lettura della tabella ARP del sistema (macOS: `/usr/sbin/arp -an`; Linux: `/proc/net/arp`; Windows: `ARP.EXE -a`).
 - Una richiesta DNS inversa per ogni host vivo.
 - Un tentativo di connessione TCP a ciascuna delle porte scelte.
 - Sulle porte già risultate aperte: per le porte HTTP (80, 8000, 8008, 8080, 8888) una richiesta `HEAD /` con `User-Agent: netward`, **visibile nei registri dei server**; sulle altre porte solo ascolto, senza inviare dati.
@@ -129,7 +155,7 @@ Il progetto è stato scritto con l'assistenza di un modello di intelligenza arti
 
 ## Idee per le prossime versioni
 
-NetBIOS e mDNS per nomi e dispositivi in standby, comandi personalizzati su un host (ssh, ping, apri nel browser), larghezze delle colonne salvate, banner HTTPS, interfaccia anche in inglese, versioni per Windows e Linux.
+NetBIOS e mDNS per nomi e dispositivi in standby, comandi personalizzati su un host (ssh, ping, apri nel browser), larghezze delle colonne salvate, banner HTTPS, interfaccia anche in inglese.
 
 ## Licenza
 

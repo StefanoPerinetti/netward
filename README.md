@@ -16,6 +16,32 @@ An IPv4 network scanner written in Rust, in the style of Angry IP Scanner: it sc
 - Graphical interface with a streaming table, sorting, an alive-only filter, search, selectable and resizable columns, and preferences saved to a file.
 - Built to give reliable results: if the system runs out of open files, Netward lowers its concurrency and flags the hosts it could not verify instead of reporting them as dead.
 
+## Download
+
+Ready-made packages are on the [Releases page](https://github.com/StefanoPerinetti/netward/releases). Each archive contains `netward` (command line), `netward-gui` (graphical interface), the licences and these READMEs. Next to each archive there is a `.sha256` file to check the download.
+
+| System | File |
+|---|---|
+| macOS (Apple silicon) | `Netward-<version>-macos-arm64.zip` |
+| Windows (64-bit) | `Netward-<version>-windows-x86_64.zip` |
+| Linux (64-bit) | `Netward-<version>-linux-x86_64.tar.gz` |
+
+For an Intel Mac, build from source (see [Building](#building)).
+
+**macOS.** Unzip, then drag `Netward.app` to Applications. The app is only *ad-hoc* signed, so on another Mac the first launch is blocked: **right-click > Open**, or run `xattr -cr Netward.app` in Terminal.
+
+**Windows.** Unzip and run `netward-gui.exe`. The programs are not signed, so SmartScreen may show "Windows protected your PC": click **More info**, then **Run anyway**. The command-line program runs from PowerShell: `.\netward.exe 192.168.1.0/24`.
+
+**Linux.** Extract with `tar xzf Netward-*-linux-x86_64.tar.gz`, then run `./netward-gui` or `./netward`. To add Netward to the applications menu and the dock, run `./install-desktop.sh` from the extracted folder (it only writes in your home folder; `./install-desktop.sh --uninstall` removes it). The package is built on Ubuntu 22.04, so it needs a system at least as recent as that (glibc 2.35). The graphical interface uses the usual desktop libraries (X11 or Wayland, OpenGL, xkbcommon), normally already installed; on a minimal Debian or Ubuntu system:
+
+```bash
+sudo apt install libxkbcommon0 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libgl1
+```
+
+The save dialog of the graphical interface uses the desktop portal (`xdg-desktop-portal`), present on the common desktop distributions.
+
+To check a download: `sha256sum -c <file>.sha256` (Linux), `shasum -a 256 -c <file>.sha256` (macOS), or `Get-FileHash <file> -Algorithm SHA256` in PowerShell (Windows) and compare with the `.sha256` file.
+
 ## Building
 
 You need a recent version of Rust (`rustc --version`; install it with [rustup](https://rustup.rs)).
@@ -28,7 +54,7 @@ cargo build --release
 
 The programs end up in `target/release/`: `netward` (command line) and `netward-gui` (graphical interface).
 
-Netward is developed and tested on **macOS**. The code is meant to be portable, but Linux and Windows have not been verified.
+Netward is developed on macOS and has been tested on macOS (Apple silicon), Windows 11 and Ubuntu 26.04 LTS. Other systems and distributions should work but have not been verified.
 
 ## Command-line usage
 
@@ -102,7 +128,7 @@ Detection is designed for people who look for free addresses: it prefers to repo
 - **The ARP table can be stale.** A host that has just been switched off may stay in the system table for a few minutes and still be reported alive. It only works for hosts on the same local network.
 - **IPv4 only.**
 - **Local network permission (macOS).** The first time you scan from the app, macOS asks whether Netward may access the local network. Allow it, or scans will find nothing (you can change it later in System Settings > Privacy & Security > Local Network).
-- **ARP table on macOS 27.** Apple has restricted reading the ARP table: a program without a recognised identity (such as Netward built from source) sees it empty, so ARP-based detection and the MAC and Vendor columns do not work. The same applies to the programs it launches. Workaround: from Terminal, save the table with `arp -an > /tmp/arp.txt` right after a scan, then run again with `--arp-file /tmp/arp.txt`. Verified: on macOS 26 the table is readable without problems; on Linux and Windows reading is implemented but not yet tested.
+- **ARP table on macOS 27.** Apple has restricted reading the ARP table: a program without a recognised identity (such as Netward built from source) sees it empty, so ARP-based detection and the MAC and Vendor columns do not work. The same applies to the programs it launches. Workaround: from Terminal, save the table with `arp -an > /tmp/arp.txt` right after a scan, then run again with `--arp-file /tmp/arp.txt`. Verified: on macOS 26, Windows and Linux the table is read without problems.
 - **Private MAC addresses.** iPhones, iPads and many Macs use a random address for each network: the Vendor column shows `(MAC privato/casuale)` because the manufacturer cannot be derived.
 - **Banners:** plain HTTP and services that speak first (SSH, FTP, SMTP...). HTTPS ports are not probed.
 - **Scan time is dominated by the timeouts of hosts that do not answer.** With the default values a free address costs about 7 seconds (1 + 3 + 3, because of the extra attempts): a `/24` takes about 15 seconds; a `/16` with 200 hosts in parallel takes about 40 minutes, reduced to about five and a half minutes with `--retries 0`.
@@ -111,7 +137,7 @@ Detection is designed for people who look for free addresses: it prefers to repo
 ## What Netward sends
 
 - An ICMP ping to every address and, in parallel, TCP connections to the detection ports (accepted or refused, no data sent); for hosts that do not answer, up to 2 extra attempts.
-- A read of the system ARP table (macOS: `/usr/sbin/arp -an`; Linux: `/proc/net/arp`; Windows: `ARP.EXE -a`, not yet tested).
+- A read of the system ARP table (macOS: `/usr/sbin/arp -an`; Linux: `/proc/net/arp`; Windows: `ARP.EXE -a`).
 - A reverse DNS query for every alive host.
 - A TCP connection attempt to each of the chosen ports.
 - On ports found open: for HTTP ports (80, 8000, 8008, 8080, 8888) a `HEAD /` request with `User-Agent: netward`, **which is visible in server logs**; on other ports it only listens and sends no data.
@@ -132,7 +158,7 @@ The project was written with the help of a local AI model, following the rules i
 
 ## Ideas for future versions
 
-NetBIOS and mDNS for names and standby devices, custom commands on a host (ssh, ping, open in browser), saved column widths, HTTPS banners, an English interface, Windows and Linux builds.
+NetBIOS and mDNS for names and standby devices, custom commands on a host (ssh, ping, open in browser), saved column widths, HTTPS banners, an English interface.
 
 ## License
 
