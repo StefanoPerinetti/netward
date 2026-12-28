@@ -260,7 +260,7 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         (~1000 ms) e il tempo di riconoscimento, non una latenza vera.
         Rifinitura aperta: la cancellazione non si vede mentre un thread attende il
         mutex della tabella o la sua lettura (al massimo 2 s)
-  - [ ] T6.11c Tabella condivisa anche nel fetcher MAC (T5.2): prima la tabella
+  - [x] T6.11c Tabella condivisa anche nel fetcher MAC (T5.2): prima la tabella
         (anche da `--arp-file`), poi, solo su macOS, il vecchio `arp -n <ip>`; MAC
         anche su Linux (`/proc/net/arp`); parser per Windows (`arp -a`, ottetti
         separati da `-`), non verificabile qui

@@ -1,4 +1,5 @@
-//! Tabella ARP come segnale di "host presente" (T6.11a).
+//! Tabella ARP condivisa: segnale di "host presente" e sorgente del MAC
+//! (T6.11a, T6.11c).
 //!
 //! Un host che risponde all'ARP e occupato anche se scarta ICMP e TCP
 //! (PC Windows, TV, telefoni in standby). Il modulo legge la tabella ARP
@@ -6,14 +7,22 @@
 //! unicast valido (non broadcast, non multicast, non tutto zero).
 //!
 //! Le funzioni di parsing sono pure e non vanno mai in panic su input
-//! malformato. `read_system_table` esegue `/usr/sbin/arp -an` su macOS
-//! (percorso assoluto, argomenti separati, nessuna shell, `kill_on_drop`,
-//! output massimo 1 MiB, timeout) e legge `/proc/net/arp` su Linux;
-//! su altre piattaforme ritorna `None`.
+//! malformato. `read_system_table` esegue `/usr/sbin/arp -an` su macOS e
+//! `C:\Windows\System32\ARP.EXE -a` su Windows (percorso assoluto,
+//! argomenti separati, nessuna shell, `kill_on_drop`, output massimo
+//! 1 MiB, timeout) e legge `/proc/net/arp` su Linux; su altre piattaforme
+//! ritorna `None`.
+//!
+//! Qui vive anche la cache condivisa (`arp_table_for`, `arp_table_from_file`)
+//! usata dal `PingFetcher` (riconoscimento degli host presenti) e dal
+//! `MacFetcher` (lettura del MAC).
 
+use crate::fetcher::ScanContext;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Numero massimo di byte letti dall'output di `arp` (1 MiB).
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
@@ -51,6 +60,23 @@ impl ArpTable {
         let mut table = ArpTable::default();
         for line in content.lines() {
             if let Some((ip, mac)) = parse_linux_line(line) {
+                table.entries.insert(ip, mac);
+            }
+        }
+        table
+    }
+
+    /// Interpreta l'output di `arp -a` (Windows). Una riga e valida se il
+    /// primo token e un IPv4 e il secondo un MAC con separatore `-`
+    /// (es. `192.168.1.1  aa-bb-cc-dd-ee-ff  dynamic`), interpretato con
+    /// `parse_mac`. Le intestazioni (localizzate, non confrontate per
+    /// testo) e le righe non riconosciute vengono ignorate. Vengono
+    /// scartati i MAC broadcast, multicast o tutto zero. Se un IP compare
+    /// piu volte (piu interfacce) vince l'ultima voce valida.
+    pub fn parse_windows(output: &str) -> ArpTable {
+        let mut table = ArpTable::default();
+        for line in output.lines() {
+            if let Some((ip, mac)) = parse_windows_line(line) {
                 table.entries.insert(ip, mac);
             }
         }
@@ -163,6 +189,150 @@ fn parse_linux_line(line: &str) -> Option<(Ipv4Addr, [u8; 6])> {
     Some((ip, mac))
 }
 
+/// Interpreta una riga di `arp -a` di Windows: il primo token deve essere
+/// un IPv4 e il secondo un MAC (separatore `-`, gestito da `parse_mac`).
+/// Le intestazioni (localizzate) e le righe malformate non producono un
+/// IPv4 valido e vengono scartate. I MAC broadcast, multicast o tutto zero
+/// non sono accettati.
+fn parse_windows_line(line: &str) -> Option<(Ipv4Addr, [u8; 6])> {
+    let mut fields = line.split_whitespace();
+    let ip: Ipv4Addr = fields.next()?.parse().ok()?;
+    let mac_token = fields.next()?;
+    let mac = parse_mac(mac_token)?;
+    if !valid_unicast_mac(mac) {
+        return None;
+    }
+    Some((ip, mac))
+}
+
+/// Tempo concesso alla risposta ARP di arrivare dopo la sonda: prima di
+/// leggere la tabella di sistema si attende che sia passato questo
+/// intervallo dall'inizio del tentativo.
+pub(crate) const ARP_SETTLE: Duration = Duration::from_millis(300);
+
+/// Intervallo minimo tra due letture della tabella ARP di sistema: non si
+/// rilegge piu spesso di questo.
+const ARP_MIN_REFRESH: Duration = Duration::from_millis(250);
+
+/// Timeout della lettura della tabella ARP di sistema.
+const ARP_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Istantanea della tabella ARP: quando e stata letta e la tabella stessa.
+struct Snapshot {
+    taken_at: Instant,
+    table: Arc<ArpTable>,
+}
+
+/// Tabella ARP condivisa tra tutti i PingFetcher del processo: letta dal
+/// sistema al massimo ogni ARP_MIN_REFRESH (vedi T6.11b).
+static ARP_CACHE: tokio::sync::Mutex<Option<Snapshot>> = tokio::sync::Mutex::const_new(None);
+
+/// Cache separata del file indicato da `arp_file`: il file viene letto una
+/// sola volta per processo e per percorso.
+static ARP_FILE_CACHE: tokio::sync::Mutex<Option<(PathBuf, Arc<ArpTable>)>> =
+    tokio::sync::Mutex::const_new(None);
+
+/// True se lo snapshot ARP preso in `taken_at` puo essere riutilizzato per
+/// il tentativo iniziato in `probed_at`: e stato preso dopo la finestra di
+/// assestamento (`taken_at >= probed_at + ARP_SETTLE`) oppure e stato
+/// preso da poco (`now - taken_at < ARP_MIN_REFRESH`, per non rileggere la
+/// tabella piu spesso). Funzione pura, testabile.
+fn snapshot_is_reusable(taken_at: Instant, probed_at: Instant, now: Instant) -> bool {
+    taken_at >= probed_at + ARP_SETTLE || now - taken_at < ARP_MIN_REFRESH
+}
+
+/// True se il contenuto di un file ARP e nel formato Linux
+/// (`/proc/net/arp`): la prima riga non vuota inizia con "IP address".
+/// Altrimenti si usa il formato BSD di `arp -an`. Funzione pura, testabile.
+fn is_linux_arp_file(content: &str) -> bool {
+    content
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(|line| line.starts_with("IP address"))
+}
+
+/// Tabella ARP da usare per il riconoscimento degli host: da `arp_file`
+/// se indicato (letto una sola volta per percorso), altrimenti dalla
+/// tabella di sistema, dopo aver atteso ARP_SETTLE dall'inizio del
+/// tentativo per dare tempo alla risposta ARP di arrivare. Rispetta
+/// ctx.cancel: alla cancellazione ritorna None. Ritorna None anche se la
+/// lettura fallisce: tabella vuota o illeggibile = nessuna voce
+/// riconosciuta, nessun errore (vedi macOS 27 senza Developer ID).
+pub(crate) async fn arp_table_for(probed_at: Instant, ctx: &ScanContext) -> Option<Arc<ArpTable>> {
+    if let Some(path) = &ctx.config.arp_file {
+        return arp_table_from_file(path).await;
+    }
+    let deadline = tokio::time::Instant::from_std(probed_at + ARP_SETTLE);
+    tokio::select! {
+        _ = tokio::time::sleep_until(deadline) => {}
+        _ = ctx.cancel.cancelled() => return None,
+    }
+    let mut guard = ARP_CACHE.lock().await;
+    let now = Instant::now();
+    if let Some(snapshot) = guard.as_ref() {
+        if snapshot_is_reusable(snapshot.taken_at, probed_at, now) {
+            return Some(Arc::clone(&snapshot.table));
+        }
+    }
+    match read_system_table(ARP_READ_TIMEOUT).await {
+        Some(table) => {
+            let table = Arc::new(table);
+            *guard = Some(Snapshot {
+                taken_at: Instant::now(),
+                table: Arc::clone(&table),
+            });
+            Some(table)
+        }
+        None => None,
+    }
+}
+
+/// Tabella ARP letta da un file (formato BSD `arp -an` o Linux
+/// `/proc/net/arp`, riconosciuto da `is_linux_arp_file`). Il file viene
+/// letto una sola volta per percorso; gli errori di lettura producono
+/// None con un log debug (nessun panic).
+pub(crate) async fn arp_table_from_file(path: &Path) -> Option<Arc<ArpTable>> {
+    {
+        let guard = ARP_FILE_CACHE.lock().await;
+        if let Some((cached_path, table)) = guard.as_ref() {
+            if cached_path == path {
+                return Some(Arc::clone(table));
+            }
+        }
+    }
+    let content =
+        match tokio::time::timeout(ARP_READ_TIMEOUT, tokio::fs::read_to_string(path)).await {
+            Ok(Ok(content)) => content,
+            Ok(Err(err)) => {
+                tracing::debug!("lettura del file ARP {} fallita: {err}", path.display());
+                return None;
+            }
+            Err(_) => {
+                tracing::debug!("timeout durante la lettura del file ARP {}", path.display());
+                return None;
+            }
+        };
+    let table = if is_linux_arp_file(&content) {
+        ArpTable::parse_linux(&content)
+    } else {
+        ArpTable::parse_bsd(&content)
+    };
+    let table = Arc::new(table);
+    let mut guard = ARP_FILE_CACHE.lock().await;
+    *guard = Some((path.to_path_buf(), Arc::clone(&table)));
+    Some(table)
+}
+
+/// Percorso unico per un file temporaneo ARP nei test: i test non devono
+/// condividersi la cache per percorso ne tra loro ne tra esecuzioni.
+#[cfg(test)]
+pub(crate) fn unique_arp_file(tag: &str) -> PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pid = std::process::id();
+    std::env::temp_dir().join(format!("netward-arp-{tag}-{pid}-{n}.arp"))
+}
+
 /// Legge la tabella ARP di sistema con il timeout indicato.
 ///
 /// Ritorna `None` in caso di errore o timeout, oppure su piattaforme
@@ -176,7 +346,7 @@ pub async fn read_system_table(timeout: Duration) -> Option<ArpTable> {
 #[cfg(target_os = "macos")]
 async fn read_platform_table(timeout: Duration) -> Option<ArpTable> {
     use tracing::debug;
-    match tokio::time::timeout(timeout, run_arp_an()).await {
+    match tokio::time::timeout(timeout, run_command("/usr/sbin/arp", &["-an"])).await {
         Ok(Ok(output)) => Some(ArpTable::parse_bsd(&output)),
         Ok(Err(err)) => {
             debug!("esecuzione di /usr/sbin/arp -an fallita: {err}");
@@ -189,14 +359,36 @@ async fn read_platform_table(timeout: Duration) -> Option<ArpTable> {
     }
 }
 
-/// Esegue `/usr/sbin/arp -an` (percorso assoluto, argomenti separati,
+/// Lettura specifica della piattaforma Windows: `ARP.EXE -a`.
+#[cfg(target_os = "windows")]
+async fn read_platform_table(timeout: Duration) -> Option<ArpTable> {
+    use tracing::debug;
+    match tokio::time::timeout(
+        timeout,
+        run_command(r"C:\Windows\System32\ARP.EXE", &["-a"]),
+    )
+    .await
+    {
+        Ok(Ok(output)) => Some(ArpTable::parse_windows(&output)),
+        Ok(Err(err)) => {
+            debug!("esecuzione di ARP.EXE -a fallita: {err}");
+            None
+        }
+        Err(_) => {
+            debug!("timeout di {timeout:?} scaduto durante arp -a");
+            None
+        }
+    }
+}
+
+/// Esegue un comando di sistema (percorso assoluto, argomenti separati,
 /// nessuna shell, stdin null) e ne legge l'output fino a 1 MiB. Il
 /// processo viene ucciso se il future viene scartato (`kill_on_drop`).
-#[cfg(target_os = "macos")]
-async fn run_arp_an() -> std::io::Result<String> {
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+async fn run_command(program: &str, args: &[&str]) -> std::io::Result<String> {
     use tokio::io::AsyncReadExt;
-    let mut child = tokio::process::Command::new("/usr/sbin/arp")
-        .arg("-an")
+    let mut child = tokio::process::Command::new(program)
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -205,14 +397,14 @@ async fn run_arp_an() -> std::io::Result<String> {
     let mut stdout = child
         .stdout
         .take()
-        .ok_or_else(|| std::io::Error::other("stdout di arp non disponibile"))?;
+        .ok_or_else(|| std::io::Error::other("stdout del comando non disponibile"))?;
     let mut output = Vec::new();
     let mut chunk = [0u8; 4096];
     while output.len() < MAX_OUTPUT_BYTES {
         let max = std::cmp::min(chunk.len(), MAX_OUTPUT_BYTES - output.len());
         let read = stdout.read(&mut chunk[..max]).await?;
         if read == 0 {
-            break; // EOF: arp ha terminato la scrittura.
+            break; // EOF: il comando ha terminato la scrittura.
         }
         output.extend_from_slice(&chunk[..read]);
     }
@@ -237,7 +429,7 @@ async fn read_platform_table(timeout: Duration) -> Option<ArpTable> {
 }
 
 /// Piattaforme non supportate: nessuna tabella disponibile.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 async fn read_platform_table(_timeout: Duration) -> Option<ArpTable> {
     None
 }
@@ -336,6 +528,71 @@ IP address       HW type     Flags       HW address            Mask     Device
         );
     }
 
+    // ---- parse_windows ----
+
+    #[test]
+    fn parse_windows_esempio_completo() {
+        // Output di `arp -a` con due interfacce, voci dynamic/static,
+        // broadcast, multicast, MAC tutto zero, intestazioni in inglese e
+        // in italiano, riga vuota e IP duplicato su piu interfacce. MAC
+        // inventati (primo ottetto pari = unicast).
+        let output = "\
+Interface: 192.168.1.5 --- 0x4
+  Internet Address      Physical Address      Type
+  192.168.1.1           aa-bb-cc-dd-ee-ff     dynamic
+  192.168.1.2           02-aa-bb-cc-dd-01     static
+
+  Indirizzo Internet    Indirizzo fisico      Tipo
+  192.168.1.3           02-aa-bb-cc-dd-02     dynamic
+  192.168.1.255         ff-ff-ff-ff-ff-ff     dynamic
+  224.0.0.251           01-00-5e-00-00-fb     dynamic
+  192.168.1.4           00-00-00-00-00-00     dynamic
+  192.168.1.5           02-aa-bb-cc-dd-03     dynamic
+  192.168.1.5           02-aa-bb-cc-dd-04     dynamic
+";
+        let table = ArpTable::parse_windows(output);
+        // Valide: .1, .2 (static), .3 (dopo l'intestazione italiana),
+        // .5 (l'ultima voce valida vince).
+        assert_eq!(table.len(), 4);
+        assert_eq!(
+            table.mac(ip([192, 168, 1, 1])),
+            Some([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff])
+        );
+        assert_eq!(
+            table.mac(ip([192, 168, 1, 2])),
+            Some([0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x01])
+        );
+        assert_eq!(
+            table.mac(ip([192, 168, 1, 3])),
+            Some([0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x02])
+        );
+        assert_eq!(
+            table.mac(ip([192, 168, 1, 5])),
+            Some([0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x04])
+        );
+        // Scartate: broadcast, multicast, MAC tutto zero.
+        assert!(!table.contains(ip([192, 168, 1, 255])));
+        assert!(!table.contains(ip([224, 0, 0, 251])));
+        assert!(!table.contains(ip([192, 168, 1, 4])));
+    }
+
+    #[test]
+    fn parse_windows_mac_non_validi_scartati() {
+        // Ottetti non esadecimali, piu di 6 ottetti, riga con IP ma senza
+        // MAC, output vuoto.
+        let output = "\
+192.168.1.1           gg-bb-cc-dd-ee-ff     dynamic
+192.168.1.2           02-aa-bb-cc-dd-01-02  dynamic
+192.168.1.3           02-aa-bb-cc-dd-03     dynamic
+";
+        let table = ArpTable::parse_windows(output);
+        // Solo .3 e valida (.1 ha un ottetto non esadecimale, .2 ha 7
+        // ottetti).
+        assert_eq!(table.len(), 1);
+        assert!(table.contains(ip([192, 168, 1, 3])));
+        assert!(ArpTable::parse_windows("").is_empty());
+    }
+
     // ---- tabella vuota ----
 
     #[test]
@@ -362,6 +619,106 @@ IP address       HW type     Flags       HW address            Mask     Device
             prop_assert!(bsd.len() <= input.lines().count());
             prop_assert!(linux.len() <= input.lines().count());
         }
+
+        /// parse_windows non va mai in panic su stringhe arbitrarie
+        /// (righe di contenuto casuale, anche malformate).
+        #[test]
+        fn proptest_parse_windows_no_panic(lines in prop::collection::vec(".{0,40}", 0..12)) {
+            let input = lines.join("\n");
+            let windows = ArpTable::parse_windows(&input);
+            prop_assert!(windows.len() <= input.lines().count());
+        }
+    }
+
+    // ---- cache condivisa (spostata da ping.rs in T6.11c) ----
+
+    /// snapshot_is_reusable: la regola delle due condizioni.
+    #[test]
+    fn snapshot_is_reusable_regola() {
+        let probed_at = Instant::now();
+        // Presa dopo la finestra di assestamento: riutilizzabile anche se
+        // non e "recente" rispetto ad ARP_MIN_REFRESH.
+        let taken_late = probed_at + ARP_SETTLE;
+        assert!(snapshot_is_reusable(
+            taken_late,
+            probed_at,
+            probed_at + Duration::from_secs(10)
+        ));
+        // Presa prima della finestra ma da poco (sotto ARP_MIN_REFRESH):
+        // riutilizzabile per non rileggere la tabella.
+        let taken_fresh = probed_at + Duration::from_millis(100);
+        assert!(snapshot_is_reusable(
+            taken_fresh,
+            probed_at,
+            probed_at + Duration::from_millis(200)
+        ));
+        // Presa prima della finestra e non piu recente di ARP_MIN_REFRESH:
+        // non riutilizzabile.
+        let taken_old = probed_at + Duration::from_millis(50);
+        assert!(!snapshot_is_reusable(
+            taken_old,
+            probed_at,
+            probed_at + Duration::from_millis(1000)
+        ));
+    }
+
+    /// is_linux_arp_file riconosce il formato /proc/net/arp dalla prima
+    /// riga non vuota: le righe vuote sono saltate, ma una riga di
+    /// commento prima dell'intestazione rende il file formato BSD.
+    #[test]
+    fn is_linux_arp_file_riconosce_il_formato_linux() {
+        assert!(is_linux_arp_file(
+            "IP address       HW type     Flags       HW address            Mask     Device\n"
+        ));
+        assert!(is_linux_arp_file("\n\nIP address  HW type\n"));
+        assert!(!is_linux_arp_file("# commento\nIP address  HW type\n"));
+        assert!(!is_linux_arp_file("? (192.0.2.1) at 2:0:0:0:0:1 on en0\n"));
+        assert!(!is_linux_arp_file(""));
+    }
+
+    // ---- arp_table_from_file ----
+
+    /// arp_table_from_file legge un file in formato BSD e conserva le voci
+    /// complete (MAC unicast validi).
+    #[tokio::test]
+    async fn arp_table_from_file_formato_bsd() {
+        let path = unique_arp_file("bsd");
+        std::fs::write(
+            &path,
+            "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+        )
+        .expect("scrittura file ARP");
+        let table = arp_table_from_file(&path).await.expect("tabella letta");
+        assert!(table.contains(ip([192, 0, 2, 1])));
+        assert_eq!(
+            table.mac(ip([192, 0, 2, 1])),
+            Some([0x02, 0, 0, 0, 0, 0x01])
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// arp_table_from_file riconosce il formato Linux dalla prima riga non
+    /// vuota e interpreta le voci con Flags 0x2.
+    #[tokio::test]
+    async fn arp_table_from_file_formato_linux() {
+        let path = unique_arp_file("linux");
+        std::fs::write(
+            &path,
+            "IP address       HW type     Flags       HW address            Mask     Device\n\
+             192.0.2.1      0x1         0x2         02:aa:bb:cc:dd:01     *        eth0\n",
+        )
+        .expect("scrittura file ARP");
+        let table = arp_table_from_file(&path).await.expect("tabella letta");
+        assert!(table.contains(ip([192, 0, 2, 1])));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Un file ARP mancante produce None senza panic.
+    #[tokio::test]
+    async fn arp_table_from_file_mancante_none() {
+        let path = unique_arp_file("missing");
+        let table = arp_table_from_file(&path).await;
+        assert!(table.is_none());
     }
 
     // ---- read_system_table ----
@@ -369,11 +726,11 @@ IP address       HW type     Flags       HW address            Mask     Device
     #[tokio::test]
     async fn read_system_table_non_panic() {
         // Criterio di accettazione: ritorna entro il timeout senza panic.
-        // Su macOS/Linux il contenuto dipende dal sistema (su macOS 27
-        // senza Developer ID la tabella puo essere vuota); su altre
+        // Su macOS/Linux/Windows il contenuto dipende dal sistema (su macOS
+        // 27 senza Developer ID la tabella puo essere vuota); su altre
         // piattaforme deve essere None.
         let result = read_system_table(Duration::from_secs(5)).await;
-        if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
+        if cfg!(target_os = "macos") || cfg!(target_os = "linux") || cfg!(target_os = "windows") {
             let _ = result; // Some (anche vuota) o None: nessun panic.
         } else {
             assert!(result.is_none(), "su altre piattaforme deve essere None");

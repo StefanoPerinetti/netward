@@ -1,9 +1,13 @@
-//! Indirizzo MAC dalla tabella ARP (solo macOS).
+//! Indirizzo MAC dalla tabella ARP condivisa (T6.11c).
 //!
-//! Esegue `/usr/sbin/arp -n <ip>` come processo separato (nessuna shell,
-//! argomenti separati, `kill_on_drop(true)`) e interpreta l'output con
-//! funzioni pure. Ogni errore (sistema non macOS, IPv6, timeout, output
-//! anomalo) produce `None`: il fetcher non va mai in panic.
+//! Prima usa la tabella ARP condivisa (`arp_table_for`): il file indicato
+//! da `arp_file` oppure la tabella di sistema (macOS `/usr/sbin/arp -an`,
+//! Linux `/proc/net/arp`, Windows `ARP.EXE -a`). Se la tabella non
+//! contiene l'IP, solo su macOS si ripiega sul vecchio `/usr/sbin/arp -n
+//! <ip>` (processo separato, nessuna shell, argomenti separati,
+//! `kill_on_drop(true)`). Ogni errore (IPv6, timeout, output anomalo,
+//! tabella illeggibile) produce `NotAvailable`: il fetcher non va mai in
+//! panic.
 
 use crate::{
     fetcher::{Fetcher, ScanContext},
@@ -11,9 +15,11 @@ use crate::{
 };
 use async_trait::async_trait;
 use std::net::IpAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tracing::debug;
+
+use super::arp_table::{arp_table_for, ARP_SETTLE};
 
 /// Numero massimo di byte letti dall'output di `arp` (64 KB).
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
@@ -40,6 +46,19 @@ pub fn normalize_mac(raw: &str) -> Option<String> {
         normalized.push_str(&format!("{value:02x}"));
     }
     Some(normalized)
+}
+
+/// Formatta 6 byte come `aa:bb:cc:dd:ee:ff` (ottetti in due cifre
+/// minuscole, separati da ':'). Funzione pura, testabile.
+fn format_mac(bytes: [u8; 6]) -> String {
+    let mut out = String::with_capacity(17);
+    for (index, byte) in bytes.iter().enumerate() {
+        if index > 0 {
+            out.push(':');
+        }
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 /// Estrae il MAC dell'`ip` dall'output di `arp -n`. Cerca la riga che
@@ -116,8 +135,35 @@ async fn run_arp(ip: IpAddr) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
-/// Indirizzo MAC dalla tabella ARP (solo macOS, solo IPv4).
+/// Indirizzo MAC dalla tabella ARP condivisa (IPv4).
 pub struct MacFetcher;
+
+/// Risolve il MAC dell'`ip`: prima la tabella ARP condivisa (file indicato
+/// da `arp_file` o tabella di sistema), poi — solo su macOS — il lookup
+/// diretto `arp -n <ip>`. Per la tabella condivisa non si attende
+/// l'assestamento ARP: il `probed_at` viene anticipato di ARP_SETTLE cosi
+/// la lettura usa subito la tabella corrente. Ritorna `None` se il MAC non
+/// e disponibile (IPv6, tabella senza voce, errore, timeout).
+async fn resolve_mac(ip: IpAddr, ctx: &ScanContext, timeout: Duration) -> Option<String> {
+    let IpAddr::V4(ipv4) = ip else {
+        return None;
+    };
+    // a. Tabella condivisa (arp_file o sistema): nessuna attesa di
+    // assestamento, probed_at e stato di ARP_SETTLE.
+    let now = Instant::now();
+    let probed_at = now.checked_sub(ARP_SETTLE).unwrap_or(now);
+    if let Some(table) = arp_table_for(probed_at, ctx).await {
+        if let Some(mac) = table.mac(ipv4) {
+            return Some(format_mac(mac));
+        }
+    }
+    // b. Fallback solo su macOS: `arp -n <ip>`.
+    if cfg!(target_os = "macos") {
+        return lookup_mac(ip, timeout).await;
+    }
+    // c. Nessun altro metodo disponibile.
+    None
+}
 
 #[async_trait]
 impl Fetcher for MacFetcher {
@@ -125,14 +171,20 @@ impl Fetcher for MacFetcher {
         "mac"
     }
 
-    /// Legge la tabella ARP con timeout `ctx.config.timeout_ms` e rispetto
-    /// del CancellationToken: alla cancellazione (o su sistemi non macOS,
-    /// IPv6, errore, timeout) ritorna `NotAvailable`.
+    /// Legge il MAC dalla tabella ARP condivisa (file o sistema) e, solo su
+    /// macOS, dal lookup diretto `arp -n <ip>`. Rispetta il timeout
+    /// `ctx.config.timeout_ms` e il CancellationToken: alla cancellazione
+    /// (o su IPv6, errore, timeout, dato assente) ritorna `NotAvailable`.
+    /// L'opzione `arp_detect` non conta: riguarda solo il riconoscimento
+    /// degli host vivi, non la lettura del MAC.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
+        // `biased` con la cancellazione per prima: alla cancellazione si
+        // ritorna subito NotAvailable, anche se la tabella fosse gia pronta.
         let mac = tokio::select! {
-            mac = lookup_mac(ip, timeout) => mac,
+            biased;
             _ = ctx.cancel.cancelled() => None,
+            mac = resolve_mac(ip, ctx, timeout) => mac,
         };
         match mac {
             Some(mac) => FetchValue::Text(mac),
@@ -145,7 +197,9 @@ impl Fetcher for MacFetcher {
 mod tests {
     use super::*;
     use crate::config::ScanConfig;
+    use crate::fetchers::arp_table::unique_arp_file;
     use std::net::Ipv6Addr;
+    use std::path::PathBuf;
     use tokio_util::sync::CancellationToken;
 
     fn context(timeout_ms: u64) -> ScanContext {
@@ -311,6 +365,108 @@ mod tests {
     #[test]
     fn name_e_stabile() {
         assert_eq!(MacFetcher.name(), "mac");
+    }
+
+    // ---- format_mac ----
+
+    #[test]
+    fn format_mac_byte_iniziali_zero() {
+        // Byte a zero iniziale: ogni ottetto va formattato su due cifre.
+        assert_eq!(format_mac([0x02, 0, 0, 0, 0, 0x01]), "02:00:00:00:00:01");
+    }
+
+    #[test]
+    fn format_mac_caso_generale() {
+        assert_eq!(
+            format_mac([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]),
+            "aa:bb:cc:dd:ee:ff"
+        );
+    }
+
+    // ---- MacFetcher con tabella ARP condivisa (T6.11c) ----
+
+    /// Contesto per i test con file ARP: timeout breve.
+    fn context_with_arp_file(timeout_ms: u64, arp_detect: bool, arp_file: PathBuf) -> ScanContext {
+        ScanContext {
+            config: ScanConfig {
+                timeout_ms,
+                arp_detect,
+                arp_file: Some(arp_file),
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// Voce ARP completa nel file indicato: il MAC viene letto e
+    /// normalizzato (2:0:0:0:0:1 -> 02:00:00:00:00:01).
+    #[tokio::test]
+    async fn fetch_arp_file_con_voce_completa() {
+        let path = unique_arp_file("mac-hit");
+        std::fs::write(
+            &path,
+            "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+        )
+        .expect("scrittura file ARP");
+        let ctx = context_with_arp_file(1000, true, path.clone());
+        let value = MacFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Text("02:00:00:00:00:01".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Con `arp_detect` disattivato il MAC si legge comunque: l'opzione
+    /// riguarda solo il riconoscimento degli host vivi, non la lettura del
+    /// MAC.
+    #[tokio::test]
+    async fn fetch_arp_file_con_arp_detect_disattivato_legge_il_mac() {
+        let path = unique_arp_file("mac-off");
+        std::fs::write(
+            &path,
+            "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+        )
+        .expect("scrittura file ARP");
+        let ctx = context_with_arp_file(1000, false, path.clone());
+        let value = MacFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Text("02:00:00:00:00:01".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Stesso file ma IP diverso: nessuna voce nella tabella. Su macOS
+    /// viene eseguito anche il fallback `arp -n <ip>`: per gli IP di
+    /// documentazione 192.0.2.x risponde senza voce, quindi NotAvailable
+    /// su qualsiasi piattaforma.
+    #[tokio::test]
+    async fn fetch_arp_file_ip_diverso_not_available() {
+        let path = unique_arp_file("mac-miss");
+        std::fs::write(
+            &path,
+            "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+        )
+        .expect("scrittura file ARP");
+        let ctx = context_with_arp_file(1000, true, path.clone());
+        let value = MacFetcher.fetch(ipv4([192, 0, 2, 2]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Cancellazione durante la lettura: NotAvailable subito, senza
+    /// attendere la tabella ne il fallback.
+    #[tokio::test]
+    async fn fetch_cancellato_durante_la_lettura_not_available_subito() {
+        let ctx = context(5000);
+        let cancel = ctx.cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel.cancel();
+        });
+        let start = Instant::now();
+        let value = MacFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "la cancellazione deve terminare subito: {:?}",
+            start.elapsed()
+        );
     }
 
     /// Test manuale (fuori dalla CI): richiede una LAN reale.

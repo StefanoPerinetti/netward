@@ -7,8 +7,6 @@ use crate::{
 use async_trait::async_trait;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 
@@ -18,34 +16,7 @@ use tokio::task::JoinSet;
 mod icmp;
 use icmp::ProbeOutcome;
 
-use super::arp_table::{read_system_table, ArpTable};
-
-/// Tempo concesso alla risposta ARP di arrivare dopo la sonda: prima di
-/// leggere la tabella di sistema si attende che sia passato questo
-/// intervallo dall'inizio del tentativo.
-const ARP_SETTLE: Duration = Duration::from_millis(300);
-
-/// Intervallo minimo tra due letture della tabella ARP di sistema: non si
-/// rilegge piu spesso di questo.
-const ARP_MIN_REFRESH: Duration = Duration::from_millis(250);
-
-/// Timeout della lettura della tabella ARP di sistema.
-const ARP_READ_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Istantanea della tabella ARP: quando e stata letta e la tabella stessa.
-struct Snapshot {
-    taken_at: Instant,
-    table: Arc<ArpTable>,
-}
-
-/// Tabella ARP condivisa tra tutti i PingFetcher del processo: letta dal
-/// sistema al massimo ogni ARP_MIN_REFRESH (vedi T6.11b).
-static ARP_CACHE: tokio::sync::Mutex<Option<Snapshot>> = tokio::sync::Mutex::const_new(None);
-
-/// Cache separata del file indicato da `arp_file`: il file viene letto una
-/// sola volta per processo e per percorso.
-static ARP_FILE_CACHE: tokio::sync::Mutex<Option<(PathBuf, Arc<ArpTable>)>> =
-    tokio::sync::Mutex::const_new(None);
+use super::arp_table::{arp_table_for, ArpTable};
 
 /// Verifica se l'host risponde (ICMP non privilegiato, fallback TCP).
 pub struct PingFetcher;
@@ -137,101 +108,10 @@ fn attempt_timeout(attempt: u32, cfg: &ScanConfig) -> u64 {
     }
 }
 
-/// True se lo snapshot ARP preso in `taken_at` puo essere riutilizzato per
-/// il tentativo iniziato in `probed_at`: e stato preso dopo la finestra di
-/// assestamento (`taken_at >= probed_at + ARP_SETTLE`) oppure e stato
-/// preso da poco (`now - taken_at < ARP_MIN_REFRESH`, per non rileggere la
-/// tabella piu spesso). Funzione pura, testabile.
-fn snapshot_is_reusable(taken_at: Instant, probed_at: Instant, now: Instant) -> bool {
-    taken_at >= probed_at + ARP_SETTLE || now - taken_at < ARP_MIN_REFRESH
-}
-
 /// True se la tabella ARP ha una voce completa per `ip`: l'host e presente
 /// anche se ICMP e TCP sono scartati. Funzione pura, testabile.
 fn arp_hit(table: &ArpTable, ip: Ipv4Addr) -> bool {
     table.contains(ip)
-}
-
-/// True se il contenuto di un file ARP e nel formato Linux
-/// (`/proc/net/arp`): la prima riga non vuota inizia con "IP address".
-/// Altrimenti si usa il formato BSD di `arp -an`. Funzione pura, testabile.
-fn is_linux_arp_file(content: &str) -> bool {
-    content
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| line.starts_with("IP address"))
-}
-
-/// Tabella ARP da usare per il riconoscimento degli host: da `arp_file`
-/// se indicato (letto una sola volta per percorso), altrimenti dalla
-/// tabella di sistema, dopo aver atteso ARP_SETTLE dall'inizio del
-/// tentativo per dare tempo alla risposta ARP di arrivare. Rispetta
-/// ctx.cancel: alla cancellazione ritorna None. Ritorna None anche se la
-/// lettura fallisce: tabella vuota o illeggibile = nessuna voce
-/// riconosciuta, nessun errore (vedi macOS 27 senza Developer ID).
-async fn arp_table_for(probed_at: Instant, ctx: &ScanContext) -> Option<Arc<ArpTable>> {
-    if let Some(path) = &ctx.config.arp_file {
-        return arp_table_from_file(path).await;
-    }
-    let deadline = tokio::time::Instant::from_std(probed_at + ARP_SETTLE);
-    tokio::select! {
-        _ = tokio::time::sleep_until(deadline) => {}
-        _ = ctx.cancel.cancelled() => return None,
-    }
-    let mut guard = ARP_CACHE.lock().await;
-    let now = Instant::now();
-    if let Some(snapshot) = guard.as_ref() {
-        if snapshot_is_reusable(snapshot.taken_at, probed_at, now) {
-            return Some(Arc::clone(&snapshot.table));
-        }
-    }
-    match read_system_table(ARP_READ_TIMEOUT).await {
-        Some(table) => {
-            let table = Arc::new(table);
-            *guard = Some(Snapshot {
-                taken_at: Instant::now(),
-                table: Arc::clone(&table),
-            });
-            Some(table)
-        }
-        None => None,
-    }
-}
-
-/// Tabella ARP letta da un file (formato BSD `arp -an` o Linux
-/// `/proc/net/arp`, riconosciuto da `is_linux_arp_file`). Il file viene
-/// letto una sola volta per percorso; gli errori di lettura producono
-/// None con un log debug (nessun panic).
-async fn arp_table_from_file(path: &Path) -> Option<Arc<ArpTable>> {
-    {
-        let guard = ARP_FILE_CACHE.lock().await;
-        if let Some((cached_path, table)) = guard.as_ref() {
-            if cached_path == path {
-                return Some(Arc::clone(table));
-            }
-        }
-    }
-    let content =
-        match tokio::time::timeout(ARP_READ_TIMEOUT, tokio::fs::read_to_string(path)).await {
-            Ok(Ok(content)) => content,
-            Ok(Err(err)) => {
-                tracing::debug!("lettura del file ARP {} fallita: {err}", path.display());
-                return None;
-            }
-            Err(_) => {
-                tracing::debug!("timeout durante la lettura del file ARP {}", path.display());
-                return None;
-            }
-        };
-    let table = if is_linux_arp_file(&content) {
-        ArpTable::parse_linux(&content)
-    } else {
-        ArpTable::parse_bsd(&content)
-    };
-    let table = Arc::new(table);
-    let mut guard = ARP_FILE_CACHE.lock().await;
-    *guard = Some((path.to_path_buf(), Arc::clone(&table)));
-    Some(table)
 }
 
 /// Un singolo tentativo di rilevamento con la finestra indicata: ping ICMP e
@@ -422,7 +302,9 @@ fn elapsed_ms(start: Instant) -> u32 {
 mod tests {
     use super::*;
     use crate::config::ScanConfig;
+    use crate::fetchers::arp_table::unique_arp_file;
     use std::net::Ipv6Addr;
+    use std::path::PathBuf;
     use tokio_util::sync::CancellationToken;
 
     fn context(timeout_ms: u64, ports: Vec<u16>) -> ScanContext {
@@ -687,15 +569,6 @@ mod tests {
 
     // ---- Tabella ARP come segnale di host presente (T6.11b) ----
 
-    /// Percorso unico per un file temporaneo ARP: i test non devono
-    /// condividersi la cache per percorso ne tra loro ne tra esecuzioni.
-    fn unique_arp_file(tag: &str) -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let pid = std::process::id();
-        std::env::temp_dir().join(format!("netward-arp-{tag}-{pid}-{n}.arp"))
-    }
-
     /// Contesto per i test con file ARP: un solo tentativo, timeout breve,
     /// rilevamento TCP disattivato (l'host non deve rispondere).
     fn context_arp_file(
@@ -717,36 +590,6 @@ mod tests {
         }
     }
 
-    /// a. snapshot_is_reusable: la regola delle due condizioni.
-    #[test]
-    fn snapshot_is_reusable_regola() {
-        let probed_at = Instant::now();
-        // Presa dopo la finestra di assestamento: riutilizzabile anche se
-        // non e "recente" rispetto ad ARP_MIN_REFRESH.
-        let taken_late = probed_at + ARP_SETTLE;
-        assert!(snapshot_is_reusable(
-            taken_late,
-            probed_at,
-            probed_at + Duration::from_secs(10)
-        ));
-        // Presa prima della finestra ma da poco (sotto ARP_MIN_REFRESH):
-        // riutilizzabile per non rileggere la tabella.
-        let taken_fresh = probed_at + Duration::from_millis(100);
-        assert!(snapshot_is_reusable(
-            taken_fresh,
-            probed_at,
-            probed_at + Duration::from_millis(200)
-        ));
-        // Presa prima della finestra e non piu recente di ARP_MIN_REFRESH:
-        // non riutilizzabile.
-        let taken_old = probed_at + Duration::from_millis(50);
-        assert!(!snapshot_is_reusable(
-            taken_old,
-            probed_at,
-            probed_at + Duration::from_millis(1000)
-        ));
-    }
-
     /// b. arp_hit su una tabella BSD con MAC inventati: solo gli IP con
     /// voce completa sono riconosciuti.
     #[test]
@@ -764,20 +607,6 @@ mod tests {
             !arp_hit(&table, Ipv4Addr::new(192, 0, 2, 3)),
             "assente non conta"
         );
-    }
-
-    /// is_linux_arp_file riconosce il formato /proc/net/arp dalla prima
-    /// riga non vuota: le righe vuote sono saltate, ma una riga di
-    /// commento prima dell'intestazione rende il file formato BSD.
-    #[test]
-    fn is_linux_arp_file_riconosce_il_formato_linux() {
-        assert!(is_linux_arp_file(
-            "IP address       HW type     Flags       HW address            Mask     Device\n"
-        ));
-        assert!(is_linux_arp_file("\n\nIP address  HW type\n"));
-        assert!(!is_linux_arp_file("# commento\nIP address  HW type\n"));
-        assert!(!is_linux_arp_file("? (192.0.2.1) at 2:0:0:0:0:1 on en0\n"));
-        assert!(!is_linux_arp_file(""));
     }
 
     /// c. Voce ARP completa nel file indicato: l'host risulta Alive anche
