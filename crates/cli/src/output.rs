@@ -416,28 +416,28 @@ mod tests {
     }
 
     /// La colonna Vendor traduce i valori neutri noti solo per la
-    /// visualizzazione (T7.2); la colonna MAC mantiene il valore neutro. La
-    /// lingua in uso viene cambiata temporaneamente in italiano e
-    /// ripristinata in inglese (resta "en" fino a T7.4/T7.5).
+    /// visualizzazione (T7.2); la colonna MAC mantiene il valore neutro.
+    /// La lingua italiana vale solo dentro `with_language` (T7.2-bis),
+    /// senza toccare lo stato globale condiviso.
     #[test]
     fn vendor_tradotto_solo_nella_colonna_vendor() {
-        assert!(i18n::set_language("it"));
-        let results = vec![result(
-            [10, 0, 0, 1],
-            vec![
-                ("ping", FetchValue::Alive { rtt_ms: 1 }),
-                ("mac", FetchValue::Text(i18n::VALUE_PRIVATE_MAC.to_string())),
-                (
-                    "vendor",
-                    FetchValue::Text(i18n::VALUE_PRIVATE_MAC.to_string()),
-                ),
-            ],
-        )];
-        let rows = format_rows(&results, true);
-        // Vendor tradotto per il display, MAC invariato.
-        assert_eq!(rows[0][6], "(MAC privato/casuale)");
-        assert_eq!(rows[0][5], "(private/random MAC)");
-        assert!(i18n::set_language("en"));
+        i18n::with_language("it", || {
+            let results = vec![result(
+                [10, 0, 0, 1],
+                vec![
+                    ("ping", FetchValue::Alive { rtt_ms: 1 }),
+                    ("mac", FetchValue::Text(i18n::VALUE_PRIVATE_MAC.to_string())),
+                    (
+                        "vendor",
+                        FetchValue::Text(i18n::VALUE_PRIVATE_MAC.to_string()),
+                    ),
+                ],
+            )];
+            let rows = format_rows(&results, true);
+            // Vendor tradotto per il display, MAC invariato.
+            assert_eq!(rows[0][6], "(MAC privato/casuale)");
+            assert_eq!(rows[0][5], "(private/random MAC)");
+        });
     }
 
     #[test]

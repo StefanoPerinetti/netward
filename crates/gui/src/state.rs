@@ -1122,23 +1122,22 @@ mod tests {
     }
 
     /// La colonna Vendor traduce i valori neutri noti (T7.2); le altre
-    /// colonne (per esempio MAC) mantengono il valore neutro. La lingua in
-    /// uso viene cambiata temporaneamente in italiano e ripristinata in
-    /// inglese (resta "en" fino a T7.4/T7.5); gli altri test non usano i
-    /// marcatori neutri, quindi il cambio non li riguarda.
+    /// colonne (per esempio MAC) mantengono il valore neutro. La lingua
+    /// italiana vale solo dentro `with_language` (T7.2-bis), senza toccare
+    /// lo stato globale condiviso.
     #[test]
     fn cell_text_vendor_traduce_solo_la_colonna_vendor() {
-        assert!(i18n::set_language("it"));
-        let r = host_con_testi(
-            "10.0.0.1",
-            Some(i18n::VALUE_PRIVATE_MAC),
-            Some(i18n::VALUE_PRIVATE_MAC),
-            None,
-        );
-        // Vendor tradotto, MAC invariato (localize solo per Vendor).
-        assert_eq!(cell_text(&r, Column::Vendor), "(MAC privato/casuale)");
-        assert_eq!(cell_text(&r, Column::Mac), "(private/random MAC)");
-        assert!(i18n::set_language("en"));
+        i18n::with_language("it", || {
+            let r = host_con_testi(
+                "10.0.0.1",
+                Some(i18n::VALUE_PRIVATE_MAC),
+                Some(i18n::VALUE_PRIVATE_MAC),
+                None,
+            );
+            // Vendor tradotto, MAC invariato (localize solo per Vendor).
+            assert_eq!(cell_text(&r, Column::Vendor), "(MAC privato/casuale)");
+            assert_eq!(cell_text(&r, Column::Mac), "(private/random MAC)");
+        });
     }
 
     #[test]

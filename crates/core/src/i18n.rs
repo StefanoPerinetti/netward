@@ -13,6 +13,7 @@
 //! - nessuna funzione va mai in panic.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -31,6 +32,21 @@ const DEFAULT_INDEX: usize = 0;
 
 /// Lingua in uso: indice nel registro `LOCALES`.
 static CURRENT: AtomicUsize = AtomicUsize::new(DEFAULT_INDEX);
+
+// Sovrascrittura della lingua per il thread corrente, usata solo da
+// `with_language` (test): ha la priorita sulla lingua globale `CURRENT`.
+thread_local! {
+    static OVERRIDE: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Lingua attiva per il thread: la sovrascrittura di `with_language` se
+/// presente, altrimenti la lingua globale `CURRENT`.
+fn active_language() -> &'static str {
+    let index = OVERRIDE
+        .with(|override_| override_.get())
+        .unwrap_or_else(|| CURRENT.load(Ordering::Relaxed));
+    LOCALES[index].0
+}
 
 /// Marcatore neutro per i MAC localmente amministrati (privati/casuali):
 /// valore scritto dal core e dai file esportati; si traduce solo quando
@@ -56,9 +72,35 @@ pub fn set_language(code: &str) -> bool {
     }
 }
 
-/// Lingua in uso: codice del registro (predefinito "en").
+/// Esegue `f` con una lingua diversa, valida solo per il thread corrente.
+/// Serve ai test per non toccare lo stato globale condiviso: il codice
+/// viene normalizzato (codice sconosciuto: `f` viene eseguita senza
+/// cambiare nulla), la sovrascrittura del thread viene ripristinata al
+/// termine, anche se `f` va in panic. Il codice di produzione usa
+/// `set_language`.
+pub fn with_language<R>(code: &str, f: impl FnOnce() -> R) -> R {
+    let Some(index) = normalize_code(code).and_then(locale_index) else {
+        return f();
+    };
+    let previous = OVERRIDE.with(|override_| override_.replace(Some(index)));
+    let _guard = RestoreOverride(previous);
+    f()
+}
+
+/// Guardia che ripristina la sovrascrittura per thread al termine, anche
+/// se la chiusura va in panic (solo per `with_language`).
+struct RestoreOverride(Option<usize>);
+
+impl Drop for RestoreOverride {
+    fn drop(&mut self) {
+        OVERRIDE.with(|override_| override_.set(self.0));
+    }
+}
+
+/// Lingua in uso per il thread corrente: codice del registro (predefinito
+/// "en"). Rispetta la sovrascrittura di `with_language`.
 pub fn current_language() -> &'static str {
-    LOCALES[CURRENT.load(Ordering::Relaxed)].0
+    active_language()
 }
 
 /// Elenco delle lingue del registro: (codice, nome nella propria lingua).
@@ -72,12 +114,12 @@ pub fn languages() -> Vec<(&'static str, &'static str)> {
 /// Traduce una chiave nella lingua in uso. Chiave mancante: prima
 /// l'inglese, poi la chiave stessa.
 pub fn tr(key: &str) -> String {
-    tr_in(current_language(), key)
+    tr_in(active_language(), key)
 }
 
 /// Come `tr`, con la sostituzione dei segnaposto `{nome}`.
 pub fn tr_args(key: &str, args: &[(&str, &str)]) -> String {
-    tr_args_in(current_language(), key, args)
+    tr_args_in(active_language(), key, args)
 }
 
 /// Se `value` e uno dei valori neutri noti (vedi le costanti del modulo)
@@ -85,7 +127,7 @@ pub fn tr_args(key: &str, args: &[(&str, &str)]) -> String {
 /// Si usa solo per mostrare i valori a video: export e JSON scrivono il
 /// valore neutro.
 pub fn localize_value(value: &str) -> Cow<'_, str> {
-    localize_value_in(current_language(), value)
+    localize_value_in(active_language(), value)
 }
 
 /// Come `localize_value`, con la lingua indicata esplicitamente; usata
@@ -429,24 +471,95 @@ mod tests {
         );
     }
 
-    // Unico test che tocca lo stato globale: alla fine ripristina "en".
+    // Unico test che tocca lo stato globale: usa solo un codice sconosciuto
+    // (ritorna false, nessun cambio) e "en" (ritorna true, nessun cambio
+    // effettivo perche e gia la lingua predefinita). Mai "it" sullo stato
+    // globale: per la lingua italiana nei test si usa `with_language`.
     #[test]
-    fn set_language_cambia_la_lingua_e_ripristina_l_inglese() {
-        assert!(set_language("it"));
-        assert_eq!(current_language(), "it");
-        assert_eq!(tr("i18n_selftest_hello"), "Ciao");
-        assert_eq!(
-            tr_args("i18n_selftest_count", &[("count", "3")]),
-            "Elementi: 3"
-        );
-        // localize_value usa la lingua in uso
-        assert_eq!(localize_value(ERROR_FD_EXHAUSTED), "troppi file aperti");
+    fn set_language_rifiuta_codici_sconosciuti_e_accetta_en() {
+        assert_eq!(current_language(), "en", "lingua predefinita");
         // codice sconosciuto: false e nessuna modifica
         assert!(!set_language("xx"));
-        assert_eq!(current_language(), "it");
-        // ripristino per gli altri test
+        assert_eq!(current_language(), "en");
+        // "en": true, nessun cambio effettivo (e gia la lingua predefinita)
         assert!(set_language("en"));
         assert_eq!(current_language(), "en");
-        assert_eq!(localize_value(ERROR_FD_EXHAUSTED), "too many open files");
+    }
+
+    #[test]
+    fn with_language_cambia_la_lingua_solo_dentro_la_chiusura() {
+        let before = current_language();
+        with_language("it", || {
+            assert_eq!(current_language(), "it");
+            assert_eq!(tr("i18n_selftest_hello"), "Ciao");
+            assert_eq!(
+                tr_args("i18n_selftest_count", &[("count", "3")]),
+                "Elementi: 3"
+            );
+            // localize_value usa la lingua attiva del thread
+            assert_eq!(localize_value(ERROR_FD_EXHAUSTED), "troppi file aperti");
+        });
+        assert_eq!(current_language(), before);
+    }
+
+    #[test]
+    fn with_language_ripristina_anche_in_caso_di_panic() {
+        let before = current_language();
+        let result = std::panic::catch_unwind(|| with_language("it", || panic!("boom")));
+        assert!(result.is_err());
+        assert_eq!(current_language(), before);
+    }
+
+    #[test]
+    fn with_language_due_thread_contemporanei_vedono_ciascuno_la_propria() {
+        // I due thread entrano in `with_language` con lingue diverse e si
+        // sincronizzano con una barriera: ciascuno vede la propria lingua,
+        // senza interferenze (la sovrascrittura e per thread).
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let italiano = {
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                with_language("it", || {
+                    barrier.wait();
+                    assert_eq!(current_language(), "it");
+                    assert_eq!(tr("i18n_selftest_hello"), "Ciao");
+                })
+            })
+        };
+        let inglese = {
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                with_language("en", || {
+                    barrier.wait();
+                    assert_eq!(current_language(), "en");
+                    assert_eq!(tr("i18n_selftest_hello"), "Hello");
+                })
+            })
+        };
+        italiano.join().expect("thread in italiano");
+        inglese.join().expect("thread in inglese");
+    }
+
+    #[test]
+    fn with_language_annidamento_ripristina_il_valore_precedente() {
+        let before = current_language();
+        with_language("en", || {
+            assert_eq!(current_language(), "en");
+            with_language("it", || {
+                assert_eq!(current_language(), "it");
+            });
+            // tornato all'esterno: di nuovo "en"
+            assert_eq!(current_language(), "en");
+        });
+        assert_eq!(current_language(), before);
+    }
+
+    #[test]
+    fn with_language_codice_sconosciuto_non_cambia_nulla() {
+        let before = current_language();
+        with_language("xx", || {
+            assert_eq!(current_language(), before);
+        });
+        assert_eq!(current_language(), before);
     }
 }

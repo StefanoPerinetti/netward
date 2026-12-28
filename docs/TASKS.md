@@ -407,6 +407,10 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
 - [x] T7.2 Valori del core neutri: `(private/random MAC)`, `too many open files`,
       `system resources exhausted` come costanti; `i18n::localize_value`; aggiorna
       core, GUI e CLI che li mostrano e i test; export invariato tranne i valori
+- [x] T7.2-bis Test di localizzazione senza stato globale condiviso:
+      sovrascrittura per thread in `i18n` (`with_language`, ripristino anche in
+      caso di panic); i test di `i18n.rs`, `gui/state.rs` e `cli/output.rs` non
+      usano piu `set_language` per cambiare lingua
 - [ ] T7.3 Errori: `Display` in inglese per `CoreError` e derivati, `i18n::describe_error`
       con chiavi `err_*`
 - [ ] T7.4 CLI: `--lang`, `NETWARD_LANG`, messaggi, intestazioni e aiuto composto a
