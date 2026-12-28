@@ -12,6 +12,8 @@
 //! - i segnaposto hanno la forma `{nome}` e sono gli stessi in ogni lingua;
 //! - nessuna funzione va mai in panic.
 
+use crate::ports_spec::PortParseError;
+use crate::{CoreError, TargetProblem};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -120,6 +122,44 @@ pub fn tr(key: &str) -> String {
 /// Come `tr`, con la sostituzione dei segnaposto `{nome}`.
 pub fn tr_args(key: &str, args: &[(&str, &str)]) -> String {
     tr_args_in(active_language(), key, args)
+}
+
+/// Descrive un [`CoreError`] nella lingua in uso (T7.3). Il `Display` del
+/// core e in inglese (testo neutro per registri e libreria); qui il testo
+/// si traduce a video con le chiavi `err_*` e i segnaposto del motivo
+/// (vedi `docs/I18N.md`, sezione "Errori e messaggi del core").
+pub fn describe_error(e: &CoreError) -> String {
+    match e {
+        CoreError::InvalidTarget { token, problem } => {
+            let key = match problem {
+                TargetProblem::NotIpv4 => "err_target_not_ipv4",
+                TargetProblem::InvalidRange => "err_target_invalid_range",
+                TargetProblem::InvalidCidr => "err_target_invalid_cidr",
+                TargetProblem::EmptyRange => "err_target_empty_range",
+            };
+            tr_args(key, &[("token", token)])
+        }
+        CoreError::TooManyTargets(count) => {
+            tr_args("err_too_many_targets", &[("count", &count.to_string())])
+        }
+        CoreError::Io(detail) => tr_args("err_io", &[("detail", &detail.to_string())]),
+        CoreError::Serialize(detail) => tr_args("err_serialize", &[("detail", detail)]),
+    }
+}
+
+/// Descrive un [`PortParseError`] nella lingua in uso (T7.3), con le
+/// chiavi `err_ports_*`. Il segnaposto `{text}` di `err_ports_not_numeric`
+/// riceve il testo non numerico senza virgolette.
+pub fn describe_port_error(e: &PortParseError) -> String {
+    match e {
+        PortParseError::Empty => tr("err_ports_empty"),
+        PortParseError::OutOfRange(port) => tr_args("err_ports_out_of_range", &[("port", port)]),
+        PortParseError::ReversedRange(start, end) => tr_args(
+            "err_ports_reversed",
+            &[("start", &start.to_string()), ("end", &end.to_string())],
+        ),
+        PortParseError::NotNumeric(text) => tr_args("err_ports_not_numeric", &[("text", text)]),
+    }
 }
 
 /// Se `value` e uno dei valori neutri noti (vedi le costanti del modulo)
@@ -374,6 +414,97 @@ mod tests {
             tr_args_in("en", "i18n_selftest_count", &[("altro", "x")]),
             "Items: {count}"
         );
+    }
+
+    /// `describe_error` traduce ogni variante di `CoreError` nella lingua
+    /// in uso (T7.3): inglese di default e italiano con `with_language`.
+    #[test]
+    fn describe_error_traduce_ogni_variante_in_en_e_it() {
+        let casi: Vec<(CoreError, &str, &str)> = vec![
+            (
+                CoreError::InvalidTarget {
+                    token: "999.1.1.1".to_string(),
+                    problem: TargetProblem::NotIpv4,
+                },
+                "999.1.1.1: not a valid IPv4 address (only IPv4 is supported)",
+                "999.1.1.1: non e un indirizzo IPv4 valido (e supportato solo IPv4)",
+            ),
+            (
+                CoreError::InvalidTarget {
+                    token: "10.0.0.1-10.0.0.50".to_string(),
+                    problem: TargetProblem::InvalidRange,
+                },
+                "10.0.0.1-10.0.0.50: invalid range",
+                "10.0.0.1-10.0.0.50: intervallo non valido",
+            ),
+            (
+                CoreError::InvalidTarget {
+                    token: "10.0.0.0/33".to_string(),
+                    problem: TargetProblem::InvalidCidr,
+                },
+                "10.0.0.0/33: invalid CIDR",
+                "10.0.0.0/33: CIDR non valido",
+            ),
+            (
+                CoreError::InvalidTarget {
+                    token: "10.0.0.0/31".to_string(),
+                    problem: TargetProblem::EmptyRange,
+                },
+                "10.0.0.0/31: empty range",
+                "10.0.0.0/31: intervallo vuoto",
+            ),
+            (
+                CoreError::TooManyTargets(5),
+                "too many addresses: 5",
+                "troppi indirizzi: 5",
+            ),
+            (
+                CoreError::Io(std::io::Error::other("boom")),
+                "I/O error: boom",
+                "errore di I/O: boom",
+            ),
+            (
+                CoreError::Serialize("boom".to_string()),
+                "serialization error: boom",
+                "errore di serializzazione: boom",
+            ),
+        ];
+        for (err, en, it) in casi {
+            assert_eq!(with_language("en", || describe_error(&err)), en);
+            assert_eq!(with_language("it", || describe_error(&err)), it);
+        }
+    }
+
+    /// `describe_port_error` traduce ogni variante di `PortParseError`
+    /// nella lingua in uso (T7.3).
+    #[test]
+    fn describe_port_error_traduce_ogni_variante_in_en_e_it() {
+        let casi: Vec<(PortParseError, &str, &str)> = vec![
+            (
+                PortParseError::Empty,
+                "port string is empty",
+                "stringa porte vuota",
+            ),
+            (
+                PortParseError::OutOfRange("0".to_string()),
+                "invalid port 0: must be between 1 and 65535",
+                "porta 0 non valida: deve essere tra 1 e 65535",
+            ),
+            (
+                PortParseError::ReversedRange(100, 50),
+                "reversed range: 100-50",
+                "intervallo invertito: 100-50",
+            ),
+            (
+                PortParseError::NotNumeric("abc".to_string()),
+                "not a number: abc",
+                "testo non numerico: abc",
+            ),
+        ];
+        for (err, en, it) in casi {
+            assert_eq!(with_language("en", || describe_port_error(&err)), en);
+            assert_eq!(with_language("it", || describe_port_error(&err)), it);
+        }
     }
 
     #[test]

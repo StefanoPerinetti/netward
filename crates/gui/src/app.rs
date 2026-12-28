@@ -13,7 +13,7 @@ use egui_extras::{Column as TableColumn, TableBuilder};
 use netward_core::{
     config::ScanConfig,
     export::{export, ExportFormat},
-    limits,
+    i18n, limits,
     result::HostResult,
     target::parse_targets,
 };
@@ -374,7 +374,8 @@ impl App {
         let targets = match parse_targets(&target) {
             Ok(t) => t,
             Err(e) => {
-                self.state.status_message = format!("Target non valido: {e}");
+                // Errore del core tradotto nella lingua in uso (T7.3).
+                self.state.status_message = i18n::describe_error(&e);
                 return;
             }
         };

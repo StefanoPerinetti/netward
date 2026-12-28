@@ -4,8 +4,8 @@ use crate::ports_arg::parse_ports;
 use anyhow::bail;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use netward_core::{
-    config::ScanConfig, fetchers::default_fetchers, limits, result::ScanEvent, scanner::start_scan,
-    target::parse_targets,
+    config::ScanConfig, fetchers::default_fetchers, i18n, limits, result::ScanEvent,
+    scanner::start_scan, target::parse_targets,
 };
 use std::net::IpAddr;
 use std::path::Path;
@@ -237,7 +237,9 @@ fn resolve_targets(args: &Args) -> anyhow::Result<Vec<IpAddr>> {
         input.push_str(&content);
         input.push('\n');
     }
-    let targets = parse_targets(&input)?;
+    // L'errore del core (CoreError) viene tradotto nella lingua in uso
+    // (T7.3) prima di diventare anyhow::Error.
+    let targets = parse_targets(&input).map_err(|e| anyhow::anyhow!(i18n::describe_error(&e)))?;
     if targets.is_empty() {
         bail!("specificare un target o --file");
     }

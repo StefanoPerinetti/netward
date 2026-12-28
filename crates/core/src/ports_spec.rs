@@ -2,20 +2,22 @@
 //! e forme miste (es. "22,80,8000-8010"). Logica unica usata da CLI e GUI.
 
 /// Errori del parsing delle porte (`parse_ports`). Ogni messaggio occupa una
-/// sola riga, per essere mostrato direttamente nella barra di stato della GUI.
+/// sola riga, per essere mostrato direttamente nella barra di stato della
+/// GUI. I testi sono in inglese (T7.3): CLI e GUI li traducono a video con
+/// `i18n::describe_port_error`.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PortParseError {
     /// Stringa vuota o fatta solo di spazi.
-    #[error("stringa porte vuota")]
+    #[error("port string is empty")]
     Empty,
     /// Porta 0 o maggiore di 65535; il payload e il testo della porta non valida.
-    #[error("porta {0} non valida: deve essere tra 1 e 65535")]
+    #[error("invalid port {0}: must be between 1 and 65535")]
     OutOfRange(String),
     /// Intervallo con inizio maggiore della fine.
-    #[error("intervallo invertito: {0}-{1}")]
+    #[error("reversed range: {0}-{1}")]
     ReversedRange(u16, u16),
     /// Voce non composta solo da cifre; il payload e il testo non numerico.
-    #[error("testo non numerico: {0:?}")]
+    #[error("not a number: {0:?}")]
     NotNumeric(String),
 }
 

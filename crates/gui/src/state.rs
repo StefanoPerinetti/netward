@@ -113,7 +113,9 @@ impl Preferences {
             ));
         }
         self.validate_retries()?;
-        let ports = ports_spec::parse_ports(&self.ports_text).map_err(|e| e.to_string())?;
+        // Errore delle porte tradotto nella lingua in uso (T7.3).
+        let ports =
+            ports_spec::parse_ports(&self.ports_text).map_err(|e| i18n::describe_port_error(&e))?;
         let probe_ports = self.probe_ports_for()?;
         Ok(ScanConfig {
             max_concurrency: self.threads,
@@ -160,7 +162,8 @@ impl Preferences {
                 "Indica almeno una porta di rilevamento oppure disattiva il rilevamento TCP."
                     .to_string(),
             ),
-            Err(e) => Err(e.to_string()),
+            // Altri errori tradotti nella lingua in uso (T7.3).
+            Err(e) => Err(i18n::describe_port_error(&e)),
         }
     }
 }

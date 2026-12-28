@@ -1,4 +1,4 @@
-use crate::{CoreError, Result};
+use crate::{CoreError, Result, TargetProblem};
 use ipnet::Ipv4Net;
 use std::iter::DoubleEndedIterator;
 use std::net::{IpAddr, Ipv4Addr};
@@ -58,10 +58,9 @@ fn parse_token(token: &str) -> Result<(u32, u32)> {
     if token.contains('/') {
         return parse_cidr(token);
     }
-    let ip = Ipv4Addr::from_str(token).map_err(|_| {
-        CoreError::InvalidTarget(format!(
-            "{token}: non e un indirizzo IPv4 valido (e supportato solo IPv4)"
-        ))
+    let ip = Ipv4Addr::from_str(token).map_err(|_| CoreError::InvalidTarget {
+        token: token.to_string(),
+        problem: TargetProblem::NotIpv4,
     })?;
     let value = u32::from(ip);
     Ok((value, value))
@@ -70,9 +69,12 @@ fn parse_token(token: &str) -> Result<(u32, u32)> {
 /// Parsa un range "start-end": start deve essere minore o uguale a end.
 /// L'estremo finale puo essere un IPv4 completo oppure solo l'ultimo
 /// ottetto (forma abbreviata, es. 192.168.1.1-254). Qualsiasi problema
-/// produce un unico messaggio fisso in italiano.
+/// produce un unico messaggio fisso in inglese.
 fn parse_range(start: &str, end: &str) -> Result<(u32, u32)> {
-    let invalid = || CoreError::InvalidTarget(format!("{start}-{end}: intervallo non valido"));
+    let invalid = || CoreError::InvalidTarget {
+        token: format!("{start}-{end}"),
+        problem: TargetProblem::InvalidRange,
+    };
     let start_ip = Ipv4Addr::from_str(start).map_err(|_| invalid())?;
     let end_ip = parse_range_end(start_ip, end).ok_or_else(invalid)?;
     let (start_u32, end_u32) = (u32::from(start_ip), u32::from(end_ip));
@@ -101,8 +103,10 @@ fn parse_range_end(start_ip: Ipv4Addr, end: &str) -> Option<Ipv4Addr> {
 /// di /31 la rete e il broadcast sono esclusi (come `Ipv4Net::hosts()`);
 /// per /31 e /32 tutti gli indirizzi sono considerati host.
 fn parse_cidr(token: &str) -> Result<(u32, u32)> {
-    let net = Ipv4Net::from_str(token)
-        .map_err(|_| CoreError::InvalidTarget(format!("{token}: CIDR non valido")))?;
+    let net = Ipv4Net::from_str(token).map_err(|_| CoreError::InvalidTarget {
+        token: token.to_string(),
+        problem: TargetProblem::InvalidCidr,
+    })?;
     // hosts() esclude rete e broadcast solo per prefisso < 31; primo e
     // ultimo si leggono da due copie indipendenti dell'iteratore (e un
     // intervallo, quindi next/next_back sono O(1) e non iterano tutto).
@@ -111,12 +115,18 @@ fn parse_cidr(token: &str) -> Result<(u32, u32)> {
         let mut first = hosts;
         first.next()
     }
-    .ok_or_else(|| CoreError::InvalidTarget(format!("{token}: intervallo vuoto")))?;
+    .ok_or_else(|| CoreError::InvalidTarget {
+        token: token.to_string(),
+        problem: TargetProblem::EmptyRange,
+    })?;
     let end = {
         let mut last = hosts;
         last.next_back()
     }
-    .ok_or_else(|| CoreError::InvalidTarget(format!("{token}: intervallo vuoto")))?;
+    .ok_or_else(|| CoreError::InvalidTarget {
+        token: token.to_string(),
+        problem: TargetProblem::EmptyRange,
+    })?;
     Ok((u32::from(start), u32::from(end)))
 }
 
@@ -260,41 +270,78 @@ mod tests {
         for input in invalid {
             let result = parse_targets(input);
             assert!(
-                matches!(result, Err(CoreError::InvalidTarget(_))),
+                matches!(result, Err(CoreError::InvalidTarget { .. })),
                 "atteso InvalidTarget per {input:?}, ottenuto {result:?}"
             );
         }
     }
 
-    /// I messaggi d'errore sono testi fissi in italiano con il target
-    /// scritto dall'utente in coda.
+    /// I messaggi d'errore del core sono testi fissi in inglese (T7.3):
+    /// il token scritto dall'utente e il motivo, con il target in coda.
     #[test]
-    fn messaggi_di_errore_in_italiano() {
+    fn messaggi_di_errore_in_inglese() {
         let err = parse_targets("999.1.1.1").expect_err("deve fallire");
+        assert!(matches!(
+            &err,
+            CoreError::InvalidTarget {
+                problem: TargetProblem::NotIpv4,
+                ..
+            }
+        ));
         assert_eq!(
             err.to_string(),
-            "target non valido: 999.1.1.1: non e un indirizzo IPv4 valido (e supportato solo IPv4)"
+            "invalid target 999.1.1.1: not a valid IPv4 address (only IPv4 is supported)"
         );
         let err = parse_targets("2001:db8::1").expect_err("deve fallire");
         assert_eq!(
             err.to_string(),
-            "target non valido: 2001:db8::1: non e un indirizzo IPv4 valido (e supportato solo IPv4)"
+            "invalid target 2001:db8::1: not a valid IPv4 address (only IPv4 is supported)"
         );
         let err = parse_targets("10.0.0.0/33").expect_err("deve fallire");
-        assert_eq!(
-            err.to_string(),
-            "target non valido: 10.0.0.0/33: CIDR non valido"
-        );
+        assert!(matches!(
+            &err,
+            CoreError::InvalidTarget {
+                problem: TargetProblem::InvalidCidr,
+                ..
+            }
+        ));
+        assert_eq!(err.to_string(), "invalid target 10.0.0.0/33: invalid CIDR");
         let err = parse_targets("192.168.1.254-192.168.1.1").expect_err("deve fallire");
+        assert!(matches!(
+            &err,
+            CoreError::InvalidTarget {
+                problem: TargetProblem::InvalidRange,
+                ..
+            }
+        ));
         assert_eq!(
             err.to_string(),
-            "target non valido: 192.168.1.254-192.168.1.1: intervallo non valido"
+            "invalid target 192.168.1.254-192.168.1.1: invalid range"
         );
         let err = parse_targets("10.0.0.1-999").expect_err("deve fallire");
         assert_eq!(
             err.to_string(),
-            "target non valido: 10.0.0.1-999: intervallo non valido"
+            "invalid target 10.0.0.1-999: invalid range"
         );
+    }
+
+    /// EmptyRange non si produce dal parsing (per /31 e /32 ipnet
+    /// restituisce sempre degli host): si verifica il Display e il motivo
+    /// costruendo l'errore direttamente.
+    #[test]
+    fn empty_range_display_e_motivo() {
+        let err = CoreError::InvalidTarget {
+            token: "10.0.0.0/31".to_string(),
+            problem: TargetProblem::EmptyRange,
+        };
+        assert_eq!(err.to_string(), "invalid target 10.0.0.0/31: empty range");
+        assert!(matches!(
+            err,
+            CoreError::InvalidTarget {
+                problem: TargetProblem::EmptyRange,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -411,7 +411,7 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       sovrascrittura per thread in `i18n` (`with_language`, ripristino anche in
       caso di panic); i test di `i18n.rs`, `gui/state.rs` e `cli/output.rs` non
       usano piu `set_language` per cambiare lingua
-- [ ] T7.3 Errori: `Display` in inglese per `CoreError` e derivati, `i18n::describe_error`
+- [x] T7.3 Errori: `Display` in inglese per `CoreError` e derivati, `i18n::describe_error`
       con chiavi `err_*`
 - [ ] T7.4 CLI: `--lang`, `NETWARD_LANG`, messaggi, intestazioni e aiuto composto a
       runtime tradotti
