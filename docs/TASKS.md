@@ -343,3 +343,9 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         windows_subsystem = "windows")]` come prima riga di
         `crates/gui/src/main.rs` (solo build release su Windows). Non
         verificabile qui: da provare su Windows
+- [x] T6.15 Su Windows nessun processo figlio apre una finestra di console:
+        `creation_flags(CREATE_NO_WINDOW)` (0x0800_0000) in `run_command` di
+        `fetchers/arp_table.rs`, solo su Windows (la GUI di T6.14 non ha
+        console). Gli altri `Command::new` del codice sono solo macOS
+        (`fetchers/mac.rs`) o solo test. Non verificabile qui: la verifica
+        reale e la CI su Windows

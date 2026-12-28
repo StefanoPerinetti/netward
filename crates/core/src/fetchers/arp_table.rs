@@ -382,19 +382,29 @@ async fn read_platform_table(timeout: Duration) -> Option<ArpTable> {
     }
 }
 
+/// Flag di Windows per `creation_flags`: il processo figlio non apre una finestra di console.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Esegue un comando di sistema (percorso assoluto, argomenti separati,
 /// nessuna shell, stdin null) e ne legge l'output fino a 1 MiB. Il
 /// processo viene ucciso se il future viene scartato (`kill_on_drop`).
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 async fn run_command(program: &str, args: &[&str]) -> std::io::Result<String> {
     use tokio::io::AsyncReadExt;
-    let mut child = tokio::process::Command::new(program)
-        .args(args)
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        // Su Windows il processo figlio non deve aprire una finestra di console.
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn()?;
     let mut stdout = child
         .stdout
         .take()
