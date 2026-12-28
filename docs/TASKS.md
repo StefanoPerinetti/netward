@@ -302,6 +302,8 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
   - [x] T6.9c clipboard: con eframe 0.38 e `default-features = false` la
         funzione `clipboard` va attivata esplicitamente (altrimenti
         copia/incolla solo interno all'app)
+  - [x] T6.9d icona della finestra (Dock) da assets/icon-256.rgba,
+        incorporata nel binario
 - [ ] T6.10 Windows e Linux: oggi lo sviluppo e le prove sono solo su macOS. La
       CI (`.github/workflows/ci.yml`) compila e prova i tre sistemi: correggere
       cio che fallisce. Punti noti: MAC letto con `/usr/sbin/arp` (solo macOS),
