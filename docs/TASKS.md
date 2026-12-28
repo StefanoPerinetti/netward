@@ -325,3 +325,16 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         txt (senza distinzione di maiuscole) viene sostituita, altrimenti il
         percorso resta invariato; il cambio avviene in `App::set_export_format`,
         chiamato dal menu del formato
+- [x] T6.13 Pulsante "Sfoglia..." nella finestra Esporta: apre il dialog di
+        sistema per salvare il file (crate `rfd` 0.17.2, MIT; uniche nuove
+        dipendenze dirette `rfd` e, transitiva, `pollster`). Feature scelte:
+        `default-features = false, features = ["xdg-portal"]` (backend XDG
+        Desktop Portal su Linux, non gtk3; `wayland` esclusa perche serve solo
+        all'identificazione della finestra genitore, non impostata; `pollster`
+        e un executor bloccante minimo, non un runtime async). Punto di
+        partenza da `export_path` con la funzione pura `dialog_start` (testata:
+        percorso completo, solo nome, vuoto, cartella inesistente); il percorso
+        scelto passa da `path_with_format_extension`. La chiamata sincrona
+        `save_file()` gira nel thread della UI (consigliato dalla
+        documentazione rfd per le app con finestra). La finestra di sistema
+        non e stata provata a mano: da provare dall'utente

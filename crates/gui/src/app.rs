@@ -165,6 +165,33 @@ fn path_with_format_extension(path: &str, format: ExportFormat) -> String {
     }
 }
 
+/// Punto di partenza per il dialog di sistema del file, ricavato dal campo
+/// `export_path`: restituisce `(cartella, nome file)`. Se il percorso (dopo
+/// trim) e vuoto, oppure la cartella non esiste, il nome diventa
+/// `netward.<ext>` e la cartella e lasciata al sistema (`None`). Se il
+/// percorso contiene solo il nome del file, il nome viene tenuto e la
+/// cartella e lasciata al sistema.
+fn dialog_start(path: &str, format: ExportFormat) -> (Option<PathBuf>, String) {
+    let fallback = format!("netward.{}", export_extension(format));
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return (None, fallback);
+    }
+    let p = Path::new(trimmed);
+    let Some(file_name) = p.file_name().and_then(|n| n.to_str()) else {
+        return (None, fallback);
+    };
+    match p.parent() {
+        // Solo nome del file (senza componente di directory): si tiene il
+        // nome e la cartella di partenza resta al sistema.
+        None => (None, file_name.to_string()),
+        Some(dir) if dir.as_os_str().is_empty() => (None, file_name.to_string()),
+        Some(dir) if dir.is_dir() => (Some(dir.to_path_buf()), file_name.to_string()),
+        // Cartella inesistente: nome predefinito, cartella al sistema.
+        _ => (None, fallback),
+    }
+}
+
 /// Ordina le righe per indirizzo IP in ordine numerico (per ottetti, non
 /// lessicale). L'export usa sempre tutte le righe, ordinate cosi.
 fn sort_rows_by_ip(rows: &mut [HostResult]) {
@@ -592,6 +619,9 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Percorso:");
                     ui.text_edit_singleline(&mut self.export_path);
+                    if ui.button("Sfoglia...").clicked() {
+                        self.browse_export();
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.label("Formato:");
@@ -629,6 +659,30 @@ impl App {
         if self.export_format != format {
             self.export_format = format;
             self.export_path = path_with_format_extension(&self.export_path, format);
+        }
+    }
+
+    /// Apre il dialog di sistema per salvare il file (pulsante "Sfoglia..."):
+    /// il punto di partenza viene da `export_path` (vedi `dialog_start`) e il
+    /// filtro usa l'estensione del formato scelto. Se l'utente conferma, il
+    /// percorso scelto viene scritto in `export_path` con l'estensione del
+    /// formato (vedi `path_with_format_extension`); se annulla, non cambia
+    /// nulla. La chiamata sincrona gira nel thread della UI: la
+    /// documentazione di rfd indica che il dialog puo girare in qualsiasi
+    /// thread di un'app con finestra e consiglia il thread principale, che e
+    /// proprio il nostro caso.
+    fn browse_export(&mut self) {
+        let (dir, name) = dialog_start(&self.export_path, self.export_format);
+        let mut dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(
+            export_format_name(self.export_format),
+            &[export_extension(self.export_format)],
+        );
+        if let Some(dir) = dir {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(path) = dialog.save_file() {
+            self.export_path =
+                path_with_format_extension(&path.to_string_lossy(), self.export_format);
         }
     }
 
@@ -1017,6 +1071,48 @@ mod tests {
         let before = app.export_path.clone();
         app.set_export_format(ExportFormat::Txt);
         assert_eq!(app.export_path, before);
+    }
+
+    #[test]
+    fn dialog_start_percorso_completo_con_cartella_esistente() {
+        let dir = std::env::temp_dir();
+        let path = dir
+            .join("netward_test_dialog.csv")
+            .to_string_lossy()
+            .into_owned();
+        let (got_dir, name) = dialog_start(&path, ExportFormat::Csv);
+        assert_eq!(got_dir, Some(dir));
+        assert_eq!(name, "netward_test_dialog.csv");
+    }
+
+    #[test]
+    fn dialog_start_solo_nome_tiene_il_nome_e_cartella_al_sistema() {
+        // Solo il nome del file: il nome viene tenuto, la cartella no.
+        let (dir, name) = dialog_start("risultati.csv", ExportFormat::Json);
+        assert_eq!(dir, None);
+        assert_eq!(name, "risultati.csv");
+    }
+
+    #[test]
+    fn dialog_start_percorso_vuoto_usa_il_nome_di_default() {
+        for path in ["", "   "] {
+            let (dir, name) = dialog_start(path, ExportFormat::Txt);
+            assert_eq!(dir, None);
+            assert_eq!(name, "netward.txt");
+        }
+        // Il nome di default segue il formato scelto.
+        assert_eq!(dialog_start("", ExportFormat::Csv).1, "netward.csv");
+        assert_eq!(dialog_start("", ExportFormat::Json).1, "netward.json");
+    }
+
+    #[test]
+    fn dialog_start_cartella_inesistente_usa_il_nome_di_default() {
+        let (dir, name) = dialog_start(
+            "/nonexistent_cartella_netward/netward.csv",
+            ExportFormat::Csv,
+        );
+        assert_eq!(dir, None);
+        assert_eq!(name, "netward.csv");
     }
 
     /// Costruisce un HostResult minimale con solo l'IP.
