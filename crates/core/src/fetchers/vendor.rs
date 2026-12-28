@@ -2,9 +2,10 @@
 //!
 //! Il database (`data/oui.tsv`, righe "AABBCC<TAB>Nome") viene caricato una
 //! sola volta in un `OnceLock` alla prima richiesta. Il fetcher `vendor`
-//! riusa `lookup_mac` (tabella ARP, solo macOS): senza MAC non c'è niente da
-//! cercare. Il fetcher non va mai in panic: ogni caso assente produce
-//! `NotAvailable`.
+//! riusa `resolve_mac` (vedi `mac`): il MAC viene dalla tabella ARP
+//! condivisa (anche da `--arp-file`), con fallback su `arp -n` solo su
+//! macOS. Senza MAC non c'è niente da cercare. Il fetcher non va mai in
+//! panic: ogni caso assente produce `NotAvailable`.
 
 use crate::{
     fetcher::{Fetcher, ScanContext},
@@ -13,7 +14,7 @@ use crate::{
 use async_trait::async_trait;
 use std::{collections::HashMap, net::IpAddr, sync::OnceLock, time::Duration};
 
-use super::mac::lookup_mac;
+use super::mac::resolve_mac;
 
 /// Database dei vendor OUI: prefisso di 3 byte -> nome del vendor.
 pub struct Oui {
@@ -134,16 +135,20 @@ impl Fetcher for VendorFetcher {
         "vendor"
     }
 
-    /// Chiama `lookup_mac` con timeout `ctx.config.timeout_ms` e rispetto del
-    /// CancellationToken. Senza MAC (o su cancellazione) ritorna
-    /// `NotAvailable`; con un MAC localmente amministrato ritorna il testo
-    /// "(MAC privato/casuale)"; con un vendor noto il suo nome; prefisso
-    /// sconosciuto -> `NotAvailable`. Non va mai in panic.
+    /// Chiama `resolve_mac` (tabella ARP condivisa, vedi `mac`) con timeout
+    /// `ctx.config.timeout_ms` e rispetto del CancellationToken. Senza MAC
+    /// (o su cancellazione) ritorna `NotAvailable`; con un MAC localmente
+    /// amministrato ritorna il testo "(MAC privato/casuale)"; con un vendor
+    /// noto il suo nome; prefisso sconosciuto -> `NotAvailable`. Non va mai
+    /// in panic.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
+        // `biased` con la cancellazione per prima: alla cancellazione si
+        // ritorna subito NotAvailable, anche se il MAC fosse gia pronto.
         let mac = tokio::select! {
-            mac = lookup_mac(ip, timeout) => mac,
+            biased;
             _ = ctx.cancel.cancelled() => None,
+            mac = resolve_mac(ip, ctx, timeout) => mac,
         };
         match mac {
             Some(mac) => value_for_mac(&mac),
@@ -156,7 +161,10 @@ impl Fetcher for VendorFetcher {
 mod tests {
     use super::*;
     use crate::config::ScanConfig;
+    use crate::fetchers::arp_table::unique_arp_file;
     use std::net::Ipv6Addr;
+    use std::path::PathBuf;
+    use std::time::Instant;
     use tokio_util::sync::CancellationToken;
 
     fn context(timeout_ms: u64) -> ScanContext {
@@ -324,5 +332,95 @@ mod tests {
             .fetch(IpAddr::from(Ipv6Addr::LOCALHOST), &ctx)
             .await;
         assert_eq!(value, FetchValue::NotAvailable);
+    }
+
+    // ---- VendorFetcher con tabella ARP condivisa (T6.11c-bis) ----
+
+    /// Contesto per i test con file ARP: timeout breve.
+    fn context_with_arp_file(timeout_ms: u64, arp_file: PathBuf) -> ScanContext {
+        ScanContext {
+            config: ScanConfig {
+                timeout_ms,
+                arp_file: Some(arp_file),
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// a. Voce ARP completa nel file indicato con prefisso OUI reale
+    /// (00:1B:44 = SanDisk, presente in data/oui.tsv) e ottetti finali
+    /// inventati: il vendor viene letto dal database incorporato.
+    #[tokio::test]
+    async fn fetch_arp_file_vendor_noto() {
+        let path = unique_arp_file("vendor-hit");
+        std::fs::write(
+            &path,
+            "? (192.0.2.1) at 00:1B:44:0:0:1 on en0 ifscope [ethernet]\n",
+        )
+        .expect("scrittura file ARP");
+        let ctx = context_with_arp_file(1000, path.clone());
+        let value = VendorFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
+        match value {
+            FetchValue::Text(nome) => assert!(
+                nome.to_lowercase().contains("sandisk"),
+                "atteso un nome SanDisk, ottenuto {nome}"
+            ),
+            altro => panic!("atteso Text, ottenuto {altro:?}"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// b. MAC localmente amministrato (2:0:0:0:0:1) nel file: il vendor e
+    /// "(MAC privato/casuale)".
+    #[tokio::test]
+    async fn fetch_arp_file_mac_privato() {
+        let path = unique_arp_file("vendor-private");
+        std::fs::write(
+            &path,
+            "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+        )
+        .expect("scrittura file ARP");
+        let ctx = context_with_arp_file(1000, path.clone());
+        let value = VendorFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Text("(MAC privato/casuale)".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// c. IP assente dal file ARP: nessuna voce, NotAvailable. Su macOS
+    /// viene eseguito anche il fallback `arp -n <ip>`: per gli IP di
+    /// documentazione 192.0.2.x risponde senza voce.
+    #[tokio::test]
+    async fn fetch_arp_file_ip_assente_not_available() {
+        let path = unique_arp_file("vendor-miss");
+        std::fs::write(
+            &path,
+            "? (192.0.2.1) at 00:1B:44:0:0:1 on en0 ifscope [ethernet]\n",
+        )
+        .expect("scrittura file ARP");
+        let ctx = context_with_arp_file(1000, path.clone());
+        let value = VendorFetcher.fetch(ipv4([192, 0, 2, 2]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// d. Cancellazione durante la lettura: NotAvailable subito, senza
+    /// attendere la tabella ne il fallback.
+    #[tokio::test]
+    async fn fetch_cancellato_durante_la_lettura_not_available_subito() {
+        let ctx = context(5000);
+        let cancel = ctx.cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel.cancel();
+        });
+        let start = Instant::now();
+        let value = VendorFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::NotAvailable);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "la cancellazione deve terminare subito: {:?}",
+            start.elapsed()
+        );
     }
 }

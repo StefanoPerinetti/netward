@@ -264,6 +264,10 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         (anche da `--arp-file`), poi, solo su macOS, il vecchio `arp -n <ip>`; MAC
         anche su Linux (`/proc/net/arp`); parser per Windows (`arp -a`, ottetti
         separati da `-`), non verificabile qui
+  - [x] T6.11c-bis Il fetcher vendor usa la stessa risoluzione del MAC del
+        fetcher mac (`resolve_mac`: tabella ARP condivisa, anche da
+        `--arp-file`), non piu `lookup_mac` (arp -n per singolo IP); cosi la
+        colonna Vendor si riempie anche con `--arp-file` o su macOS 27
   - [ ] T6.11d (opzionale) `--arp-stdin` per macOS 27: tabella fornita dall'utente
         con `arp -an` lanciato dal Terminale
 - [ ] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux

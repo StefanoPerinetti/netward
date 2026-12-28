@@ -144,7 +144,11 @@ pub struct MacFetcher;
 /// l'assestamento ARP: il `probed_at` viene anticipato di ARP_SETTLE cosi
 /// la lettura usa subito la tabella corrente. Ritorna `None` se il MAC non
 /// e disponibile (IPv6, tabella senza voce, errore, timeout).
-async fn resolve_mac(ip: IpAddr, ctx: &ScanContext, timeout: Duration) -> Option<String> {
+pub(crate) async fn resolve_mac(
+    ip: IpAddr,
+    ctx: &ScanContext,
+    timeout: Duration,
+) -> Option<String> {
     let IpAddr::V4(ipv4) = ip else {
         return None;
     };
