@@ -11,6 +11,7 @@ use crate::worker::Worker;
 use eframe::egui;
 use egui_extras::{Column as TableColumn, TableBuilder};
 use netward_core::{
+    config::ScanConfig,
     export::{export, ExportFormat},
     limits,
     result::HostResult,
@@ -96,6 +97,23 @@ fn progress_fraction(done: usize, total: usize) -> f32 {
     } else {
         (done as f32 / total as f32).clamp(0.0, 1.0)
     }
+}
+
+/// Numero di connessioni TCP simultanee per host da passare a
+/// `limits::safe_concurrency`: il massimo tra le porte di scansione e le
+/// porte di rilevamento TCP (contate solo se `tcp_probe` e attivo). Copia
+/// della formula in `crates/core/src/scanner.rs` (start_scan) e
+/// `crates/cli/src/run.rs`: il calcolo e identico in tre punti e il core
+/// non espone un helper per non toccare l'API congelata, quindi la formula
+/// e replicata qui. Con le sonde TCP attive per ogni host si aprono al
+/// massimo `max(ports, probe_ports)` connect.
+fn effective_concurrency(config: &ScanConfig) -> usize {
+    let probe_fds = if config.tcp_probe {
+        config.probe_ports.len()
+    } else {
+        0
+    };
+    config.ports.len().max(probe_fds)
 }
 
 /// Percorso di default per l'export: `~/netward.csv`. La home viene letta
@@ -376,9 +394,16 @@ impl App {
         // tracing::warn! del core non e visibile (manca un subscriber), quindi
         // lo si mostra nella barra di stato. Si calcola prima di avviare
         // (config viene mosso in worker.start) e si imposta dopo begin_scan,
-        // che svuota status_message.
-        let limit = limits::current_fd_limit().unwrap_or(256);
-        let effective = limits::safe_concurrency(config.max_concurrency, limit, config.ports.len());
+        // che svuota status_message. La formula e identica a quella di
+        // scanner.rs (start_scan) e cli/run.rs: limite effettivo dei file
+        // (effective_fd_limit, su Windows illimitato) e massimo tra porte e
+        // sonde TCP (effective_concurrency).
+        let limit = limits::effective_fd_limit();
+        let effective = limits::safe_concurrency(
+            config.max_concurrency,
+            limit,
+            effective_concurrency(&config),
+        );
         let warning = concurrency_warning(config.max_concurrency, effective);
         worker.start(targets, config, ctx.clone());
         self.state.begin_scan();
@@ -878,6 +903,45 @@ mod tests {
         assert_eq!(progress_fraction(4, 4), 1.0);
         // Valori fuori intervallo vengono limitati.
         assert_eq!(progress_fraction(5, 4), 1.0);
+    }
+
+    /// Con tcp_probe attivo e piu sonde che porte: vince il numero di sonde
+    /// (il max tra porte e porte di rilevamento).
+    #[test]
+    fn effective_concurrency_con_tcp_probe_prende_il_massimo() {
+        let config = ScanConfig {
+            ports: vec![22, 80, 443],
+            tcp_probe: true,
+            probe_ports: vec![80, 443, 22, 445, 139],
+            ..ScanConfig::default()
+        };
+        assert_eq!(effective_concurrency(&config), 5);
+    }
+
+    /// Con tcp_probe attivo ma piu porte di scansione delle sonde: vince il
+    /// numero di porte (verifica che sia davvero un max, non solo le sonde).
+    #[test]
+    fn effective_concurrency_con_tcp_probe_porte_maggiori_delle_sonde() {
+        let config = ScanConfig {
+            ports: vec![22, 80, 443, 8080, 9090],
+            tcp_probe: true,
+            probe_ports: vec![80],
+            ..ScanConfig::default()
+        };
+        assert_eq!(effective_concurrency(&config), 5);
+    }
+
+    /// Con tcp_probe disattivato le sonde non contano: si usano solo le
+    /// porte di scansione.
+    #[test]
+    fn effective_concurrency_senza_tcp_probe_usa_solo_le_porte() {
+        let config = ScanConfig {
+            ports: vec![22, 80, 443],
+            tcp_probe: false,
+            probe_ports: vec![80, 443, 22, 445, 139],
+            ..ScanConfig::default()
+        };
+        assert_eq!(effective_concurrency(&config), 3);
     }
 
     #[test]

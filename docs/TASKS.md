@@ -370,3 +370,12 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         dipendenze di winresource, entrambe MIT gia ammesse). Non verificabile
         qui: la verifica reale e la CI su Windows e il pacchetto sul PC
         (icona in Esplora risorse)
+- [x] T6.18 La GUI mostrava ancora "Concorrenza ridotta da 200 a 27" su
+        Windows perche in `app.rs` (start_scan) usava
+        `current_fd_limit().unwrap_or(256)` e contava solo
+        `config.ports.len()`. Ora usa `limits::effective_fd_limit()` e la
+        nuova funzione pura `effective_concurrency` (max tra porte e sonde
+        TCP, formula identica a `scanner.rs` e `cli/run.rs`, copiata per non
+        toccare l'API del core), con test. Su Windows il limite e illimitato
+        (`u64::MAX`) quindi l'avviso non compare piu. Non verificabile qui: la
+        verifica reale e sul PC Windows
