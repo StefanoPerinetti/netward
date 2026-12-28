@@ -319,3 +319,9 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         timeout
   - [x] T6.10c Avviso MAX_OUTPUT_BYTES su Linux: costante con lo stesso cfg
         di run_command
+- [x] T6.12 Finestra Esporta: l'estensione del file segue il formato scelto
+        (csv/json/txt). `export_extension` e `path_with_format_extension`
+        (funzioni pure in `app.rs`): se il percorso ha estensione csv, json o
+        txt (senza distinzione di maiuscole) viene sostituita, altrimenti il
+        percorso resta invariato; il cambio avviene in `App::set_export_format`,
+        chiamato dal menu del formato

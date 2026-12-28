@@ -132,6 +132,39 @@ fn export_format_name(format: ExportFormat) -> &'static str {
     }
 }
 
+/// Estensione del file corrispondente al formato di export.
+fn export_extension(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::Csv => "csv",
+        ExportFormat::Json => "json",
+        ExportFormat::Txt => "txt",
+    }
+}
+
+/// Sostituisce l'estensione di `path` con quella del formato scelto.
+/// Se il percorso (dopo trim) e vuoto, oppure la sua estensione non e una
+/// tra csv, json e txt (senza distinzione di maiuscole), il percorso viene
+/// restituito invariato.
+fn path_with_format_extension(path: &str, format: ExportFormat) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return path.to_string();
+    }
+    let p = Path::new(trimmed);
+    let known_extension = p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("csv")
+            || ext.eq_ignore_ascii_case("json")
+            || ext.eq_ignore_ascii_case("txt")
+    });
+    if known_extension {
+        p.with_extension(export_extension(format))
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        path.to_string()
+    }
+}
+
 /// Ordina le righe per indirizzo IP in ordine numerico (per ottetti, non
 /// lessicale). L'export usa sempre tutte le righe, ordinate cosi.
 fn sort_rows_by_ip(rows: &mut [HostResult]) {
@@ -572,7 +605,7 @@ impl App {
                                     .selectable_label(selected, export_format_name(format))
                                     .clicked()
                                 {
-                                    self.export_format = format;
+                                    self.set_export_format(format);
                                 }
                             }
                         });
@@ -587,6 +620,16 @@ impl App {
             open = false;
         }
         self.export_open = open;
+    }
+
+    /// Cambia il formato di export della finestra "Esporta...": se il formato
+    /// cambia davvero, adegua anche `export_path` sostituendo l'estensione
+    /// del file (vedi `path_with_format_extension`).
+    fn set_export_format(&mut self, format: ExportFormat) {
+        if self.export_format != format {
+            self.export_format = format;
+            self.export_path = path_with_format_extension(&self.export_path, format);
+        }
     }
 
     /// Esegue l'export su TUTTE le righe (non solo le visibili), ordinate
@@ -916,6 +959,64 @@ mod tests {
         assert_eq!(export_format_name(ExportFormat::Csv), "CSV");
         assert_eq!(export_format_name(ExportFormat::Json), "JSON");
         assert_eq!(export_format_name(ExportFormat::Txt), "TXT");
+    }
+
+    #[test]
+    fn export_extension_copre_tutti_i_formati() {
+        assert_eq!(export_extension(ExportFormat::Csv), "csv");
+        assert_eq!(export_extension(ExportFormat::Json), "json");
+        assert_eq!(export_extension(ExportFormat::Txt), "txt");
+    }
+
+    #[test]
+    fn path_with_format_extension_sostituisce_estensioni_note() {
+        // Da netward.csv a Json e a Txt.
+        assert_eq!(
+            path_with_format_extension("/tmp/netward.csv", ExportFormat::Json),
+            "/tmp/netward.json"
+        );
+        assert_eq!(
+            path_with_format_extension("/tmp/netward.csv", ExportFormat::Txt),
+            "/tmp/netward.txt"
+        );
+        // Maiuscole/minuscole non fanno differenza.
+        assert_eq!(
+            path_with_format_extension("NETWARD.CSV", ExportFormat::Json),
+            "NETWARD.json"
+        );
+        // Estensione sconosciuta: percorso invariato.
+        assert_eq!(
+            path_with_format_extension("/tmp/risultati.dati", ExportFormat::Json),
+            "/tmp/risultati.dati"
+        );
+        // Percorso senza estensione: invariato.
+        assert_eq!(
+            path_with_format_extension("/tmp/netward", ExportFormat::Json),
+            "/tmp/netward"
+        );
+        // Percorso vuoto (anche con spazi): invariato.
+        assert_eq!(path_with_format_extension("", ExportFormat::Json), "");
+        assert_eq!(path_with_format_extension("   ", ExportFormat::Json), "   ");
+        // ".csv" e un file nascosto senza estensione: invariato.
+        assert_eq!(
+            path_with_format_extension(".csv", ExportFormat::Json),
+            ".csv"
+        );
+    }
+
+    #[test]
+    fn set_export_format_aggiorna_il_percorso() {
+        let mut app = App::with_config_path(None);
+        app.export_path = "/tmp/netward.csv".to_string();
+        app.set_export_format(ExportFormat::Json);
+        assert_eq!(app.export_format, ExportFormat::Json);
+        assert_eq!(app.export_path, "/tmp/netward.json");
+        app.set_export_format(ExportFormat::Txt);
+        assert_eq!(app.export_path, "/tmp/netward.txt");
+        // Stesso formato: nessun cambiamento.
+        let before = app.export_path.clone();
+        app.set_export_format(ExportFormat::Txt);
+        assert_eq!(app.export_path, before);
     }
 
     /// Costruisce un HostResult minimale con solo l'IP.
