@@ -100,6 +100,11 @@ Task per il modello:
       ad aggirare la protezione. Nota: i MAC di molti telefoni sono privati
       (secondo carattere 2, 6, a, e): il produttore non si ricava; `arp` stampa
       ottetti senza zero iniziale (`24:77:3:65:85:e4`).
+      Verificato il 28/12/2026: su macOS 26 la tabella ARP si legge dal nostro
+      binario senza restrizioni (MAC e vendor compaiono); la limitazione
+      riguarda macOS 27. Risolto in pratica con `--arp-file` (T6.11b) e con il
+      riconoscimento via ARP (T6.11); resta aperta solo la decisione sul
+      Developer ID (T6.6), non urgente.
 - [x] T4.2-pre2 (facoltativo) Eliminare l'unico `unsafe` di `icmp.rs` leggendo il
       socket con `std::io::Read`
 - [x] T4.3 `fetchers/vendor.rs`: vendor dal database OUI
@@ -220,7 +225,7 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
 - [ ] T6.7 Rilevamento completo (priorita del programma: elenco degli host vivi
       il piu completo possibile, per chi verifica gli IP liberi). Parti fatte:
       T6.7a (sonde TCP) e T6.7b (tentativi ripetuti); manca T6.7c (opzioni nelle
-      preferenze della GUI, README e SPEC). Misure del 23/12/2026 su una /24 con
+      preferenze della GUI, README e SPEC: fatto, T6.7c e documenti del 28/12/2026). Misure del 23/12/2026 su una /24 con
       dispositivi Apple, un PC Windows e una TV: Netward 3-4 host, Angry IP
       Scanner 8. Causa trovata con tcpdump: PC (.22) e TV (.48) scartano ICMP e
       TCP ma rispondono all'ARP (`Reply 192.168.1.22 is-at ...` dopo 21 ms);
@@ -240,6 +245,11 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
       piu larga per i tentativi extra (misure: iPhone/Watch in standby
       rispondono in modo intermittente con ~2 s di ritardo); opzioni CLI
       `--retries` e `--retry-timeout`
+- [x] T6.7c Opzioni di rilevamento degli host nelle preferenze della GUI:
+      `tcp_probe`, `probe_ports`, `retries`, `retry_timeout_ms` e `arp_detect`
+      in `Preferences` e `Settings`, sezione "Rilevamento degli host" nella
+      finestra Preferenze; i file di impostazioni vecchi senza questi campi
+      prendono i predefiniti del core
 - [ ] T6.8 Interfaccia e messaggi anche in inglese (scelta in base alla lingua del
       sistema o a un'opzione); oggi GUI e messaggi della CLI sono solo in italiano
 - [ ] T6.11 (PRIORITA, vedi T6.7) La tabella ARP come segnale di "host presente":

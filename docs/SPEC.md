@@ -24,10 +24,10 @@ e la chiave in `HostResult.values`.
 
 | Fetcher | Chiave | Contenuto | Note |
 |---|---|---|---|
-| Ping | `ping` | `Alive { rtt_ms }` o `Dead` | ICMP non privilegiato, fallback TCP connect |
+| Ping | `ping` | `Alive { rtt_ms }` o `Dead` | ICMP non privilegiato e connessioni TCP alle porte di rilevamento in parallelo (connessione accettata o rifiutata = vivo); tentativi aggiuntivi; tabella ARP (voce completa = vivo); vedi sezione 3 |
 | Hostname | `hostname` | `Hostname(Option<String>)` | reverse DNS con timeout |
 | Porte | `ports` | `OpenPorts(Vec<u16>)` | TCP connect, elenco configurabile |
-| MAC | `mac` | `Text("aa:bb:cc:dd:ee:ff")` o `NotAvailable` | solo macOS, solo hosts della stessa sottorete, da `/usr/sbin/arp -n` |
+| MAC | `mac` | `Text("aa:bb:cc:dd:ee:ff")` o `NotAvailable` | tabella ARP condivisa (macOS `/usr/sbin/arp -an`, Linux `/proc/net/arp`, Windows `ARP.EXE -a`, oppure file `arp_file`); su macOS, in mancanza, `arp -n <ip>`; solo hosts della stessa sottorete |
 | Vendor | `vendor` | `Text(nome)` o `NotAvailable` | database OUI IEEE (MA-L) incorporato; MAC casuali: `(MAC privato/casuale)` |
 | Banner | `banner` | `Text("22: SSH-2.0-... \| 80: nginx/1.24 (HTTP 200)")` o `NotAvailable` | HTTP (HEAD) e servizi che parlano per primi; niente HTTPS |
 
@@ -47,6 +47,20 @@ Regole comuni:
 - Concorrenza massima configurabile (default 200 host in parallelo).
 - Se l'host e morto e `skip_dead_hosts = true`, gli altri fetcher non vengono
   eseguiti.
+- Rilevamento degli host vivi (`PingFetcher`), nell'ordine: a) ICMP e, se
+  `tcp_probe`, connessioni TCP a `probe_ports` in parallelo (accettata o
+  rifiutata = vivo); b) se il tentativo non ha risposta e `arp_detect`, si
+  consulta la tabella ARP (istantanea condivisa, rinnovata al massimo ogni
+  250 ms, dopo almeno 300 ms dall'inizio del tentativo): voce completa =
+  `Alive` con `rtt_ms` pari al tempo trascorso dal tentativo; c) altrimenti si
+  ritenta fino a `retries` volte, con timeout `max(retry_timeout_ms,
+  timeout_ms)`. `Alive` ed `Error` non si ritentano. Tabella vuota o illeggibile
+  = nessun riconoscimento via ARP, senza errori. Voci scartate: `(incomplete)`,
+  MAC broadcast, multicast, tutto zero.
+- `arp_file` (`--arp-file`): la tabella si legge da file (formato BSD `arp -an` o
+  `/proc/net/arp`, riconosciuto dalla prima riga) una volta per percorso; serve
+  su macOS 27, dove la tabella di sistema e illeggibile per chi non ha una
+  identita riconosciuta (verificato su macOS 27.3; su macOS 26 si legge).
 - Gli eventi arrivano su un canale tokio mpsc: `HostStarted`, `HostDone`,
   `Progress { done, total }`, `Finished`. `Finished` viene emesso una sola volta.
 - Cancellazione tramite `CancellationToken`: la scansione termina entro circa
@@ -68,10 +82,17 @@ L'export include tutti gli host (vivi e morti), ordinati per IP in modo numerico
 ```
 netward [TARGET] [-f FILE] [-p PORTE] [-t MS] [--threads N]
             [-o FILE] [--format csv|json|txt] [--show-dead] [-q]
+            [--no-tcp-probe] [--probe-ports PORTE] [--retries N]
+            [--retry-timeout MS] [--no-arp] [--arp-file FILE]
 ```
 
 - Porte: elenco e intervalli, es. `22,80,443` o `1-1024` (default `22,80,443`).
 - Timeout default 1000 ms; thread default 200.
+- Rilevamento: porte di rilevamento default `80,443,22,445,139,135,3389,53,8080,5900,62078`;
+  tentativi aggiuntivi default 2 con timeout 3000 ms (0 non ammesso per
+  `--retry-timeout`); `--no-tcp-probe`, `--no-arp` disattivano i rispettivi
+  segnali; `--arp-file` deve esistere ed essere leggibile (errore e uscita 1
+  prima della scansione).
 - Formato di output dedotto dall'estensione, o da `--format`.
 - Tabella su stdout; barra di avanzamento, riepilogo ed errori su stderr.
 - Codici di uscita: 0 ok, 1 errore, 2 argomenti non validi, 130 interrotto con Ctrl-C.
@@ -94,8 +115,10 @@ netward [TARGET] [-f FILE] [-p PORTE] [-t MS] [--threads N]
   - macOS: `~/Library/Application Support/Netward/config.toml`
   - altri sistemi: `$XDG_CONFIG_HOME/netward/config.toml` oppure
     `~/.config/netward/config.toml`
-- Contenuto: timeout, thread, porte, ultimi IP iniziale/finale, filtro "solo
-  host vivi", colonne visibili.
+- Contenuto: timeout, thread, porte, rilevamento TCP e relative porte, tentativi
+  aggiuntivi e loro timeout, uso della tabella ARP, ultimi IP iniziale/finale,
+  filtro "solo host vivi", colonne visibili. I file senza i campi nuovi si
+  leggono con i valori predefiniti. Nessun controllo per `arp_file` nella GUI.
 - Scrittura atomica (file temporaneo e rinomina). Un file mancante o corrotto
   non blocca l'avvio: si usano i valori predefiniti e viene mostrato un messaggio.
 - Le modifiche valgono dalla scansione successiva.
@@ -107,7 +130,8 @@ netward [TARGET] [-f FILE] [-p PORTE] [-t MS] [--threads N]
 - mDNS/NetBIOS e comandi personalizzati sugli host.
 - Salvataggio delle larghezze delle colonne.
 - Windows e Linux come piattaforme ufficiali: il codice e pensato per essere
-  portabile, ma si testa su macOS (il MAC e disponibile solo li).
+  portabile, ma si testa su macOS (macOS 26 e 27). La lettura della tabella ARP
+  su Linux e Windows e implementata ma non provata su macchine reali.
 
 ## 9. Uso etico
 

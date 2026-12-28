@@ -46,6 +46,12 @@ netward 10.0.0.0/24 --show-dead --format json -o risultati.json
 | `-p`, `--ports PORTE` | porte e intervalli, es. `22,80,8000-8010` | `22,80,443` |
 | `-t`, `--timeout MS` | timeout per operazione, in millisecondi | `1000` |
 | `--threads N` | host elaborati in parallelo | `200` |
+| `--no-tcp-probe` | non usare le connessioni TCP per riconoscere gli host (solo ping ICMP) | no |
+| `--probe-ports PORTE` | porte usate per riconoscere gli host vivi | `80,443,22,445,139,135,3389,53,8080,5900,62078` |
+| `--retries N` | tentativi aggiuntivi per gli host che non rispondono | `2` |
+| `--retry-timeout MS` | timeout dei tentativi aggiuntivi | `3000` |
+| `--no-arp` | non usare la tabella ARP per riconoscere gli host | no |
+| `--arp-file FILE` | usa questa tabella ARP (output di `arp -an` o `/proc/net/arp`) al posto di quella del sistema | – |
 | `-o`, `--output FILE` | salva i risultati; il formato si deduce dall'estensione | – |
 | `--format csv\|json\|txt` | formato dell'esportazione | dall'estensione |
 | `--show-dead` | mostra anche gli host morti e quelli in errore | no |
@@ -61,7 +67,7 @@ Avvia `netward-gui`, scrivi l'indirizzo iniziale e finale (oppure un CIDR nel pr
 
 - Un clic sull'intestazione ordina (gli IP si ordinano in modo numerico).
 - **Solo host vivi** e il campo **Cerca** filtrano le righe; il menu **Colonne** mostra o nasconde le colonne (Banner è nascosta all'inizio).
-- **File > Esporta...** salva in CSV, JSON o TXT; **Strumenti > Preferenze...** imposta timeout, thread e porte per le scansioni successive.
+- **File > Esporta...** salva in CSV, JSON o TXT; **Strumenti > Preferenze...** imposta timeout, thread, porte e le opzioni di rilevamento degli host per le scansioni successive.
 - Le preferenze, gli ultimi indirizzi e le colonne visibili sono salvati in:
   - macOS: `~/Library/Application Support/Netward/config.toml`
   - altri sistemi: `$XDG_CONFIG_HOME/netward/config.toml` oppure `~/.config/netward/config.toml`
@@ -76,20 +82,33 @@ Un file di configurazione mancante o danneggiato non impedisce l'avvio: si usano
 
 ## Come rileva gli host
 
-Netward considera vivo un host che risponde a un ping ICMP (senza privilegi di amministratore; se il socket non è disponibile prova una connessione TCP). Per gli host vivi raccoglie poi hostname, porte e banner.
+Netward considera vivo un host se almeno uno di questi segnali arriva:
+
+1. **Ping ICMP** (senza privilegi di amministratore).
+2. **Connessione TCP** a una delle porte di rilevamento (`--probe-ports`), in parallelo al ping: sia una porta aperta sia una connessione rifiutata dimostrano che l'host c'è.
+3. **Tabella ARP**: un host che scarta ICMP e TCP (molti PC Windows, TV, telefoni in standby) risponde comunque all'ARP; se il sistema ha una voce completa per quell'indirizzo, l'host è presente.
+
+Un host che non risponde viene riprovato (`--retries`, di norma 2 volte) con un timeout più largo (`--retry-timeout`), perché telefoni e tablet in standby rispondono spesso solo al secondo o terzo tentativo. Per gli host vivi raccoglie poi hostname, MAC, produttore, porte e banner.
+
+L'RTT mostrato per gli host riconosciuti solo dalla tabella ARP (di solito circa 1000 ms) è il tempo dopo cui li abbiamo riconosciuti, non una vera latenza di rete.
+
+Il rilevamento è pensato per chi cerca gli indirizzi liberi: preferisce segnalare un host in più, piuttosto che dichiarare libero un indirizzo occupato.
 
 ## Limiti noti
 
-- **Il rilevamento si basa sul ping.** Un host che non risponde al ping, per esempio per un firewall, risulta morto anche se ha porte aperte. Su Wi-Fi molti telefoni rispondono in ritardo o per niente: prova `-t 2000`. Il numero di host trovati può variare da una scansione all'altra.
+- **Host che non rispondono a nulla.** Un dispositivo spento o in sospensione profonda, che non risponde né a ICMP, né a TCP, né all'ARP, risulta libero. Su Wi-Fi alcuni telefoni rispondono solo a tratti: se ne manca qualcuno, prova `--retries 4` oppure `-t 2000`. Il numero di host trovati può variare di poco da una scansione all'altra.
+- **La tabella ARP può essere vecchia.** Un host appena spento può restare nella tabella del sistema per qualche minuto e risultare ancora vivo. Funziona solo per gli host della stessa rete locale.
 - **Solo IPv4.**
-- **MAC e produttore su macOS 27.** Apple limita ai soli programmi con uno speciale permesso la lettura dei MAC degli altri host della rete; Netward non lo possiede, quindi le colonne MAC e Vendor restano vuote su quella versione (la CLI le nasconde se sono vuote). Su altri sistemi la lettura del MAC non è stata verificata.
+- **Tabella ARP su macOS 27.** Apple ha limitato la lettura della tabella ARP: un programma senza un'identità riconosciuta (come Netward costruito dai sorgenti) la vede vuota, quindi il riconoscimento tramite ARP e le colonne MAC e Vendor non funzionano. Lo stesso vale per i programmi che lancia. Soluzione: da Terminale salva la tabella con `arp -an > /tmp/arp.txt` subito dopo una scansione e rilancia con `--arp-file /tmp/arp.txt`. Verificato: su macOS 26 la tabella si legge senza problemi; su Linux e Windows la lettura è prevista ma non ancora provata.
+- **MAC privati.** iPhone, iPad e molti Mac usano un indirizzo casuale per ogni rete: la colonna Vendor mostra `(MAC privato/casuale)`, perché il produttore non si può ricavare.
 - **Banner:** solo HTTP in chiaro e servizi che parlano per primi (SSH, FTP, SMTP...). Le porte HTTPS non sono sondate.
-- **Il tempo di una scansione è dominato dai timeout degli host che non rispondono.** Per una `/16` con timeout di 1 secondo e 200 host in parallelo servono circa 5 minuti e mezzo.
+- **Il tempo di una scansione è dominato dai timeout degli host che non rispondono.** Con i valori predefiniti un indirizzo libero costa circa 7 secondi (1 + 3 + 3, per i tentativi aggiuntivi): una `/24` si scandisce in circa 15 secondi; una `/16` con 200 host in parallelo richiede circa 40 minuti, ridotti a circa 5 minuti e mezzo con `--retries 0`.
 - **Limite di file aperti.** Netward alza il limite del processo fino a 10240 e riduce da solo la concorrenza se non basta, avvisandoti. Su una rete grande con un limite basso la scansione sarà più lenta, ma i risultati restano corretti.
 
 ## Cosa invia Netward
 
-- Un ping ICMP a ogni indirizzo (o, in mancanza del socket ICMP, tentativi di connessione TCP).
+- Un ping ICMP a ogni indirizzo e, in parallelo, connessioni TCP alle porte di rilevamento (rifiutate o accettate, senza inviare dati); per gli host che non rispondono, fino a 2 tentativi aggiuntivi.
+- La lettura della tabella ARP del sistema (macOS: `/usr/sbin/arp -an`; Linux: `/proc/net/arp`; Windows: `ARP.EXE -a`, non ancora provato).
 - Una richiesta DNS inversa per ogni host vivo.
 - Un tentativo di connessione TCP a ciascuna delle porte scelte.
 - Sulle porte già risultate aperte: per le porte HTTP (80, 8000, 8008, 8080, 8888) una richiesta `HEAD /` con `User-Agent: netward`, **visibile nei registri dei server**; sulle altre porte solo ascolto, senza inviare dati.
@@ -110,7 +129,7 @@ Il progetto è stato scritto con l'assistenza di un modello di intelligenza arti
 
 ## Idee per le prossime versioni
 
-NetBIOS e mDNS per nomi e MAC, comandi personalizzati su un host (ssh, ping, apri nel browser), larghezze delle colonne salvate, rilevamento anche con TCP per gli host che filtrano il ping, banner HTTPS.
+NetBIOS e mDNS per nomi e dispositivi in standby, comandi personalizzati su un host (ssh, ping, apri nel browser), larghezze delle colonne salvate, banner HTTPS, interfaccia anche in inglese, versioni per Windows e Linux.
 
 ## Licenza
 
