@@ -521,7 +521,8 @@ impl App {
     /// Barra dei menu: "File > Esporta..." (disabilitato senza righe) e
     /// "Strumenti > Preferenze...".
     fn show_menu_bar(&mut self, ui: &mut egui::Ui) {
-        egui::menu::bar(ui, |ui| {
+        // In egui 0.38 `egui::menu::bar` e stato sostituito da `MenuBar`.
+        egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
                 let has_rows = !self.state.rows.is_empty();
                 if ui
@@ -529,7 +530,7 @@ impl App {
                     .clicked()
                 {
                     self.export_open = true;
-                    ui.close_menu();
+                    ui.close();
                 }
             });
             ui.menu_button("Strumenti", |ui| {
@@ -539,7 +540,7 @@ impl App {
                     self.prefs_draft = self.prefs.clone();
                     self.prefs_error.clear();
                     self.prefs_open = true;
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         });
@@ -722,26 +723,38 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    /// Logica senza UI: applica gli eventi pendenti del worker e richiede un
+    /// ridisegno durante una scansione. In eframe 0.38 `update` e stato
+    /// diviso in `logic` (qui) e `ui` (disegno, sotto).
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_events();
         if matches!(self.state.phase, ScanPhase::Running | ScanPhase::Stopping) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
+    }
+
+    /// Disegno: pannelli e finestre. In egui 0.38 i pannelli si mostrano
+    /// dentro il `Ui` radice passato da eframe (non piu con `Context`), e
+    /// `TopBottomPanel` e diventato `Panel`.
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::top("menu_bar").show(ui, |ui| {
             self.show_menu_bar(ui);
         });
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            self.show_top_panel(ctx, ui);
+        egui::Panel::top("top").show(ui, |ui| {
+            // `start_scan` ha bisogno del Context: lo clono prima di
+            // borroware `ui` mutabilmente per gli altri pannelli.
+            let ctx = ui.ctx().clone();
+            self.show_top_panel(&ctx, ui);
             self.show_filter_bar(ui);
         });
-        egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
+        egui::Panel::bottom("bottom").show(ui, |ui| {
             self.show_bottom_panel(ui);
         });
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             self.show_table(ui);
         });
-        self.show_export_window(ctx);
-        self.show_prefs_window(ctx);
+        self.show_export_window(ui.ctx());
+        self.show_prefs_window(ui.ctx());
     }
 }
 
