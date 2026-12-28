@@ -23,7 +23,9 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 640.0])
-            .with_icon(app_icon()),
+            .with_icon(app_icon())
+            // Su Linux e l'app_id (classe Wayland) che il dock abbina al file netward.desktop.
+            .with_app_id("netward"),
         ..Default::default()
     };
     eframe::run_native(

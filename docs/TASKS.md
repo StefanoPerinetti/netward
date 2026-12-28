@@ -379,3 +379,8 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         toccare l'API del core), con test. Su Windows il limite e illimitato
         (`u64::MAX`) quindi l'avviso non compare piu. Non verificabile qui: la
         verifica reale e sul PC Windows
+- [x] T6.19 Identificatore dell'applicazione (app_id) per il dock di Linux:
+        `.with_app_id("netward")` sul `ViewportBuilder` in `crates/gui/src/main.rs`
+        (API di egui 0.38, campo `ViewportInfo::app_id`); su Linux e il nome della
+        classe/app_id che il dock abbina al file netward.desktop. Non verificabile
+        qui: il dock di Linux non si puo provare su macOS
