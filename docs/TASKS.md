@@ -421,9 +421,13 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       menu e barra superiore
 - [x] T7.6 GUI, parte 2: tabella, filtri, finestra di esportazione
 - [x] T7.7 GUI, parte 3: Preferenze, messaggi di stato, avvisi
-- [ ] T7.8 Test che ogni `tr("...")` del codice esiste in `en.toml`
-- [ ] T7.9 Documentazione per chi contribuisce (`docs/TRANSLATING.md` in italiano e
-      inglese) e sezione nei README; esempio di lingua nuova passo per passo
+- [x] T7.8 Test che ogni `tr("...")` del codice esiste in `en.toml`
+- [x] T7.9 Documentazione per chi contribuisce: `docs/TRANSLATING.md` (inglese) e
+      `docs/TRANSLATING-it.md` (italiano) con i passi, le regole dei testi, i limiti
+      (errori di clap, font latino/cirillico/greco) e la politica dei `# TODO` per le
+      chiavi nuove; sezione "Languages"/"Lingue" nei due README, opzione `--lang` nella
+      tabella delle opzioni, testi della GUI aggiornati, marcatore del MAC privato;
+      `docs/SPEC.md` aggiornato; commenti di `en.toml` in inglese per i traduttori
 - [ ] T7.10 Revisione schermata per schermata in entrambe le lingue, note della 0.3
 
 ## Fase 8: pulizia tecnica e test indipendenti dalla VPN

@@ -28,7 +28,7 @@ e la chiave in `HostResult.values`.
 | Hostname | `hostname` | `Hostname(Option<String>)` | reverse DNS con timeout |
 | Porte | `ports` | `OpenPorts(Vec<u16>)` | TCP connect, elenco configurabile |
 | MAC | `mac` | `Text("aa:bb:cc:dd:ee:ff")` o `NotAvailable` | tabella ARP condivisa (macOS `/usr/sbin/arp -an`, Linux `/proc/net/arp`, Windows `ARP.EXE -a`, oppure file `arp_file`); su macOS, in mancanza, `arp -n <ip>`; solo hosts della stessa sottorete |
-| Vendor | `vendor` | `Text(nome)` o `NotAvailable` | database OUI IEEE (MA-L) incorporato; MAC casuali: `(MAC privato/casuale)` |
+| Vendor | `vendor` | `Text(nome)` o `NotAvailable` | database OUI IEEE (MA-L) incorporato; MAC casuali: valore neutro `(private/random MAC)` (GUI e CLI lo mostrano tradotto; l'export no) |
 | Banner | `banner` | `Text("22: SSH-2.0-... \| 80: nginx/1.24 (HTTP 200)")` o `NotAvailable` | HTTP (HEAD) e servizi che parlano per primi; niente HTTPS |
 
 Ordine di esecuzione (`default_fetchers()`): ping, hostname, ports, mac,

@@ -82,6 +82,7 @@ netward 10.0.0.0/24 --show-dead --format json -o risultati.json
 | `--format csv\|json\|txt` | formato dell'esportazione | dall'estensione |
 | `--show-dead` | mostra anche gli host morti e quelli in errore | no |
 | `-q`, `--quiet` | nessuna barra di avanzamento né avvisi | no |
+| `--lang CODICE` | lingua di messaggi e aiuto (`en`, `it`); la variabile `NETWARD_LANG` fa lo stesso | lingua del sistema |
 
 La tabella esce su stdout; barra di avanzamento, riepilogo ed errori su stderr. Codici di uscita: `0` tutto bene, `1` errore, `2` argomenti non validi, `130` interrotto con Ctrl-C (i risultati parziali vengono comunque stampati e salvati).
 
@@ -89,11 +90,11 @@ Con CIDR minori di /31 gli indirizzi di rete e di broadcast sono esclusi. Il lim
 
 ## Interfaccia grafica
 
-Avvia `netward-gui`, scrivi l'indirizzo iniziale e finale (oppure un CIDR nel primo campo, lasciando vuoto il secondo) e premi **Avvia**. La tabella si riempie mentre la scansione procede.
+Avvia `netward-gui`, scrivi l'indirizzo iniziale e finale (oppure un CIDR nel primo campo, lasciando vuoto il secondo) e premi **Avvia**. La tabella si riempie mentre la scansione procede. L'interfaccia segue la lingua del sistema (vedi [Lingue](#lingue)).
 
 - Un clic sull'intestazione ordina (gli IP si ordinano in modo numerico).
 - **Solo host vivi** e il campo **Cerca** filtrano le righe; il menu **Colonne** mostra o nasconde le colonne (Banner è nascosta all'inizio).
-- **File > Esporta...** salva in CSV, JSON o TXT; **Strumenti > Preferenze...** imposta timeout, thread, porte e le opzioni di rilevamento degli host per le scansioni successive.
+- **File > Esporta...** salva in CSV, JSON o TXT (il pulsante **Sfoglia...** apre la finestra di sistema per salvare); **Strumenti > Preferenze...** imposta la lingua, il timeout, i thread, le porte e le opzioni di rilevamento degli host per le scansioni successive.
 - Le preferenze, gli ultimi indirizzi e le colonne visibili sono salvati in:
   - macOS: `~/Library/Application Support/Netward/config.toml`
   - altri sistemi: `$XDG_CONFIG_HOME/netward/config.toml` oppure `~/.config/netward/config.toml`
@@ -126,7 +127,7 @@ Il rilevamento è pensato per chi cerca gli indirizzi liberi: preferisce segnala
 - **La tabella ARP può essere vecchia.** Un host appena spento può restare nella tabella del sistema per qualche minuto e risultare ancora vivo. Funziona solo per gli host della stessa rete locale.
 - **Solo IPv4.**
 - **Tabella ARP su macOS 27.** Apple ha limitato la lettura della tabella ARP: un programma senza un'identità riconosciuta (come Netward costruito dai sorgenti) la vede vuota, quindi il riconoscimento tramite ARP e le colonne MAC e Vendor non funzionano. Lo stesso vale per i programmi che lancia. Soluzione: da Terminale salva la tabella con `arp -an > /tmp/arp.txt` subito dopo una scansione e rilancia con `--arp-file /tmp/arp.txt`. Verificato: su macOS 26, Windows e Linux la tabella si legge senza problemi.
-- **MAC privati.** iPhone, iPad e molti Mac usano un indirizzo casuale per ogni rete: la colonna Vendor mostra `(MAC privato/casuale)`, perché il produttore non si può ricavare.
+- **MAC privati.** iPhone, iPad e molti Mac usano un indirizzo casuale per ogni rete: la colonna Vendor mostra `(MAC privato/casuale)` (tradotto nella lingua dell'interfaccia), perché il produttore non si può ricavare. I file esportati contengono sempre il testo inglese `(private/random MAC)`.
 - **Banner:** solo HTTP in chiaro e servizi che parlano per primi (SSH, FTP, SMTP...). Le porte HTTPS non sono sondate.
 - **Il tempo di una scansione è dominato dai timeout degli host che non rispondono.** Con i valori predefiniti un indirizzo libero costa circa 7 secondi (1 + 3 + 3, per i tentativi aggiuntivi): una `/24` si scandisce in circa 15 secondi; una `/16` con 200 host in parallelo richiede circa 40 minuti, ridotti a circa 5 minuti e mezzo con `--retries 0`.
 - **Limite di file aperti.** Netward alza il limite del processo fino a 10240 e riduce da solo la concorrenza se non basta, avvisandoti. Su una rete grande con un limite basso la scansione sarà più lenta, ma i risultati restano corretti.
@@ -140,6 +141,12 @@ Il rilevamento è pensato per chi cerca gli indirizzi liberi: preferisce segnala
 - Sulle porte già risultate aperte: per le porte HTTP (80, 8000, 8008, 8080, 8888) una richiesta `HEAD /` con `User-Agent: netward`, **visibile nei registri dei server**; sulle altre porte solo ascolto, senza inviare dati.
 
 Netward non invia dati altrove e non contiene telemetria. L'unica connessione che esce dalla scansione è quella verso gli indirizzi che scegli.
+
+## Lingue
+
+Netward parla **italiano** e **inglese**, sia nell'interfaccia grafica sia nel programma a riga di comando. La lingua si sceglie da sola in base alle impostazioni del sistema; la puoi forzare con `--lang it` (o con la variabile `NETWARD_LANG`) da riga di comando, e da **Strumenti > Preferenze > Lingua** nell'interfaccia grafica. I file esportati (CSV, JSON, TXT) sono uguali in ogni lingua.
+
+Altre lingue sono benvenute e non serve conoscere Rust: una traduzione è un file di testo. Vedi [docs/TRANSLATING-it.md](docs/TRANSLATING-it.md). Limiti noti: i messaggi di errore dell'analisi degli argomenti (per esempio un'opzione sconosciuta) sono sempre in inglese, e l'interfaccia grafica per ora può mostrare solo lingue scritte con alfabeto latino, cirillico o greco.
 
 ## Struttura del progetto
 
@@ -155,7 +162,7 @@ Il progetto è stato scritto con l'assistenza di un modello di intelligenza arti
 
 ## Idee per le prossime versioni
 
-NetBIOS e mDNS per nomi e dispositivi in standby, comandi personalizzati su un host (ssh, ping, apri nel browser), larghezze delle colonne salvate, banner HTTPS, interfaccia anche in inglese.
+NetBIOS e mDNS per nomi e dispositivi in standby, comandi personalizzati su un host (ssh, ping, apri nel browser), larghezze delle colonne salvate, banner HTTPS, altre lingue dell'interfaccia.
 
 ## Licenza
 

@@ -95,27 +95,30 @@ pub fn config_path(home: Option<&str>, xdg: Option<&str>, macos: bool) -> Option
     }
 }
 
-/// Carica le impostazioni dal file `path`.
-///
-/// File mancante -> `(default, None)`. TOML non valido o file illeggibile ->
-/// `(default, Some(messaggio tradotto nella lingua in uso, T7.7, su una
-/// sola riga))`. Il messaggio non contiene mai l'estratto del file ne
-/// l'errore grezzo della libreria. Non va mai in panic.
-pub fn load_from(path: &Path) -> (Settings, Option<String>) {
+/// Errore strutturato del caricamento delle impostazioni (T7.8): il testo
+/// del messaggio viene costruito dopo, nella lingua in uso, con
+/// `format_load_error`. Il file mancante non e un errore (si usano i
+/// valori predefiniti senza messaggio).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    /// File presente ma illeggibile (permessi, non e un file, ...).
+    Unreadable,
+    /// TOML non valido; `line` e il numero di riga dell'errore, se la
+    /// libreria lo riporta.
+    InvalidToml { line: Option<usize> },
+}
+
+/// Carica le impostazioni dal file `path` senza formattare messaggi:
+/// restituisce `(Settings, Option<LoadError>)`. E la base di `load_from` e
+/// di `App::new` (T7.8), che costruiscono il testo del messaggio solo dopo
+/// aver impostato la lingua. Non va mai in panic.
+pub fn load_structured(path: &Path) -> (Settings, Option<LoadError>) {
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return (Settings::default(), None);
         }
-        Err(_) => {
-            return (
-                Settings::default(),
-                Some(i18n::tr_args(
-                    "gui_settings_unreadable",
-                    &[("path", &path.display().to_string())],
-                )),
-            );
-        }
+        Err(_) => return (Settings::default(), Some(LoadError::Unreadable)),
     };
     match toml::from_str::<Settings>(&content) {
         Ok(s) => (s, None),
@@ -129,22 +132,44 @@ pub fn load_from(path: &Path) -> (Settings, Option<String>) {
                 let end = range.start.min(bytes.len());
                 bytes[..end].iter().filter(|&&b| b == b'\n').count() + 1
             });
-            let msg = match riga {
-                Some(n) => i18n::tr_args(
-                    "gui_settings_invalid_line",
-                    &[
-                        ("path", &path.display().to_string()),
-                        ("line", &n.to_string()),
-                    ],
-                ),
-                None => i18n::tr_args(
-                    "gui_settings_invalid",
-                    &[("path", &path.display().to_string())],
-                ),
-            };
-            (Settings::default(), Some(msg))
+            (
+                Settings::default(),
+                Some(LoadError::InvalidToml { line: riga }),
+            )
         }
     }
+}
+
+/// Costruisce il messaggio di errore del caricamento nella lingua in uso
+/// (T7.8). Il messaggio non contiene mai l'estratto del file ne l'errore
+/// grezzo della libreria.
+pub(crate) fn format_load_error(err: &LoadError, path: &Path) -> String {
+    let path_str = path.display().to_string();
+    match err {
+        LoadError::Unreadable => i18n::tr_args("gui_settings_unreadable", &[("path", &path_str)]),
+        LoadError::InvalidToml { line: Some(n) } => i18n::tr_args(
+            "gui_settings_invalid_line",
+            &[("path", &path_str), ("line", &n.to_string())],
+        ),
+        LoadError::InvalidToml { line: None } => {
+            i18n::tr_args("gui_settings_invalid", &[("path", &path_str)])
+        }
+    }
+}
+
+/// Carica le impostazioni dal file `path` con il messaggio gia formattato
+/// nella lingua in uso. Comodita usata solo dai test (T7.8): il codice di
+/// produzione usa `load_structured` + `format_load_error`, per costruire il
+/// messaggio di avvio solo dopo aver impostato la lingua.
+///
+/// File mancante -> `(default, None)`. TOML non valido o file illeggibile ->
+/// `(default, Some(messaggio tradotto nella lingua in uso, T7.7, su una
+/// sola riga))`. Il messaggio non contiene mai l'estratto del file ne
+/// l'errore grezzo della libreria. Non va mai in panic.
+#[cfg(test)]
+pub fn load_from(path: &Path) -> (Settings, Option<String>) {
+    let (s, err) = load_structured(path);
+    (s, err.map(|e| format_load_error(&e, path)))
 }
 
 /// Contatore usato per rendere unico il nome del file temporaneo.
@@ -183,10 +208,24 @@ pub fn save_to(path: &Path, s: &Settings) -> Result<(), String> {
     Ok(())
 }
 
+/// Costruisce il messaggio di "preferenze non valide" nella lingua in uso
+/// (T7.8): il dettaglio e l'errore di `to_config`, gia tradotto. `invalid`
+/// viene passato solo quando la validazione e fallita, quindi il ramo `Ok`
+/// e inarrivabile (ma il codice non puo andare in panic).
+pub(crate) fn format_prefs_error(invalid: &Preferences) -> String {
+    match invalid.to_config() {
+        Err(e) => i18n::tr_args("gui_settings_prefs_invalid", &[("detail", &e)]),
+        Ok(_) => String::new(),
+    }
+}
+
 impl Settings {
-    /// Converte in `Preferences`. Se i valori non sono validi (es. thread 0)
-    /// ritorna i `Preferences` predefiniti e un messaggio di errore.
-    pub fn preferences(&self) -> (Preferences, Option<String>) {
+    /// Converte in `Preferences` senza formattare messaggi (T7.8):
+    /// restituisce `(Preferences, Option<Preferences>)`. Il secondo
+    /// elemento e il valore originale non valido quando la validazione
+    /// fallisce (in quel caso il primo e il default); il testo viene
+    /// costruito dopo con `format_prefs_error`, nella lingua in uso.
+    pub fn preferences_structured(&self) -> (Preferences, Option<Preferences>) {
         let p = Preferences {
             timeout_ms: self.timeout_ms,
             threads: self.threads,
@@ -199,15 +238,19 @@ impl Settings {
         };
         match p.to_config() {
             Ok(_) => (p, None),
-            Err(e) => (
-                Preferences::default(),
-                // Il dettaglio `e` e gia tradotto da `to_config` (T7.7).
-                Some(i18n::tr_args(
-                    "gui_settings_prefs_invalid",
-                    &[("detail", &e)],
-                )),
-            ),
+            Err(_) => (Preferences::default(), Some(p)),
         }
+    }
+
+    /// Converte in `Preferences` con il messaggio gia formattato nella
+    /// lingua in uso. Comodita usata solo dai test (T7.8): la produzione
+    /// usa `preferences_structured` + `format_prefs_error`. Se i valori non
+    /// sono validi (es. thread 0) ritorna i `Preferences` predefiniti e un
+    /// messaggio di errore.
+    #[cfg(test)]
+    pub fn preferences(&self) -> (Preferences, Option<String>) {
+        let (p, invalid) = self.preferences_structured();
+        (p, invalid.as_ref().map(format_prefs_error))
     }
 
     /// Converte i nomi in `Column`, ignorando quelli sconosciuti (ad esempio

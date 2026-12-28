@@ -1,11 +1,17 @@
-# Chiavi di prova del modulo i18n (T7.1): si tolgono in T7.10.
+# Netward - English texts (reference language).
+#
+# Translators: copy this file to <code>.toml (for example fr.toml) and translate
+# ONLY the text between the quotes. Keep the keys, keep every {placeholder}
+# exactly as written, and see docs/TRANSLATING.md for the full guide.
+#
+# --- Self-test keys of the i18n module (to be removed before 0.3) ---
 i18n_selftest_hello = "Hello"
 i18n_selftest_count = "Items: {count}"
-# Valori neutri del core (T7.2): il testo e la costante in i18n.rs.
+# --- Values produced by the scanner core (shown translated on screen; exported files keep the English text) ---
 value_private_mac = "(private/random MAC)"
 error_fd_exhausted = "too many open files"
 error_resources_exhausted = "system resources exhausted"
-# Errori del core tradotti a video (T7.3): il Display del core e in inglese.
+# --- Errors (invalid targets, invalid ports, export errors) ---
 err_target_not_ipv4 = "{token}: not a valid IPv4 address (only IPv4 is supported)"
 err_target_invalid_range = "{token}: invalid range"
 err_target_invalid_cidr = "{token}: invalid CIDR"
@@ -17,8 +23,7 @@ err_ports_empty = "port string is empty"
 err_ports_out_of_range = "invalid port {port}: must be between 1 and 65535"
 err_ports_reversed = "reversed range: {start}-{end}"
 err_ports_not_numeric = "not a number: {text}"
-# CLI (T7.4): messaggi, intestazioni della tabella e aiuto tradotti a video.
-# I testi italiani in it.toml sono identici a quelli precedenti.
+# --- Command line: messages, table headers and help ---
 cli_error_prefix = "error"
 cli_err_unknown_lang = "unknown language: {code} (available: {available})"
 cli_about = "Angry IP Scanner-style network scanner."
@@ -38,7 +43,7 @@ cli_help_format = "Export format (csv, json, txt)."
 cli_help_show_dead = "Show dead hosts too."
 cli_help_quiet = "No progress bar."
 cli_help_lang = "Language for messages (e.g. it, en)."
-# Aiuto composto (T7.4-bis): -h/--help, -V/--version e titoli delle sezioni.
+# --- Command line: -h/--help, -V/--version and help section titles ---
 cli_help_help = "Print help"
 cli_help_version = "Print version"
 cli_heading_usage = "Usage"
@@ -76,8 +81,7 @@ cli_summary_alive = "Alive hosts: {alive} of {total} scanned in {seconds}s"
 cli_summary_unverified = "{count} hosts unverified due to resource errors (too many open files?): lower --threads or raise ulimit -n."
 cli_warning_concurrency = "Concurrency reduced from {threads} to {effective} due to the open file limit ({limit}): use ulimit -n."
 cli_progress_unit = "host"
-# GUI (T7.5): menu, barre, tabella e barra di stato. I testi italiani in
-# it.toml sono identici a quelli precedenti.
+# --- Graphical interface: menus, bars, table and status bar ---
 gui_lang_auto = "Automatic"
 gui_prefs_language = "Language:"
 gui_col_ip = "IP"
@@ -103,7 +107,7 @@ gui_status_shown = "Showing {shown} of {total}"
 gui_runtime_unavailable = "Runtime unavailable: restart the application."
 gui_error_summary = "{count} hosts unverified due to resource errors (too many open files?): lower the threads in Preferences."
 gui_concurrency_warning = "Concurrency reduced from {threads} to {effective} due to the open file limit."
-# GUI (T7.6): finestra Esporta, messaggi di esportazione e stati della tabella.
+# --- Graphical interface: export window, export messages and table statuses ---
 gui_export_title = "Export"
 gui_export_path = "Path:"
 gui_export_browse = "Browse..."
@@ -116,7 +120,7 @@ gui_export_failed = "Export failed: {detail}"
 gui_status_alive = "alive"
 gui_status_dead = "dead"
 gui_status_error = "error"
-# GUI (T7.7): finestra Preferenze, validazioni e messaggi di sistema.
+# --- Graphical interface: preferences window, validation and settings messages ---
 gui_prefs_title = "Preferences"
 gui_prefs_timeout = "Timeout (ms):"
 gui_prefs_threads = "Threads:"

@@ -82,6 +82,7 @@ netward 10.0.0.0/24 --show-dead --format json -o results.json
 | `--format csv\|json\|txt` | export format | from the extension |
 | `--show-dead` | also show dead hosts and hosts with errors | off |
 | `-q`, `--quiet` | no progress bar and no warnings | off |
+| `--lang CODE` | language of messages and help (`en`, `it`); the `NETWARD_LANG` variable does the same | system language |
 
 The table goes to stdout; the progress bar, the summary and errors go to stderr. Exit codes: `0` success, `1` error, `2` invalid arguments, `130` interrupted with Ctrl-C (partial results are still printed and saved).
 
@@ -89,13 +90,11 @@ For CIDR blocks smaller than /31, the network and broadcast addresses are exclud
 
 ## Graphical interface
 
-Run `netward-gui`, type the first and last address (or a CIDR block in the first field, leaving the second empty) and press **Avvia** (Start). The table fills in as the scan progresses.
-
-> The graphical interface and the messages of the command-line program are currently in Italian; an English version is planned.
+Run `netward-gui`, type the first and last address (or a CIDR block in the first field, leaving the second empty) and press **Start**. The table fills in as the scan progresses. The interface follows the system language (see [Languages](#languages)).
 
 - Click a column header to sort (IP addresses sort numerically).
-- **Solo host vivi** (alive hosts only) and the **Cerca** (search) field filter the rows; the **Colonne** (columns) menu shows or hides columns (Banner is hidden at first).
-- **File > Esporta...** saves to CSV, JSON or TXT; **Strumenti > Preferenze...** sets timeout, threads, ports and the host-detection options for later scans.
+- **Only alive hosts** and the **Search** field filter the rows; the **Columns** menu shows or hides columns (Banner is hidden at first).
+- **File > Export...** saves to CSV, JSON or TXT (the **Browse...** button opens the system save dialog); **Tools > Preferences...** sets the language, timeout, threads, ports and the host-detection options for later scans.
 - Preferences, the last addresses used and the visible columns are saved to:
   - macOS: `~/Library/Application Support/Netward/config.toml`
   - other systems: `$XDG_CONFIG_HOME/netward/config.toml` or `~/.config/netward/config.toml`
@@ -129,7 +128,7 @@ Detection is designed for people who look for free addresses: it prefers to repo
 - **IPv4 only.**
 - **Local network permission (macOS).** The first time you scan from the app, macOS asks whether Netward may access the local network. Allow it, or scans will find nothing (you can change it later in System Settings > Privacy & Security > Local Network).
 - **ARP table on macOS 27.** Apple has restricted reading the ARP table: a program without a recognised identity (such as Netward built from source) sees it empty, so ARP-based detection and the MAC and Vendor columns do not work. The same applies to the programs it launches. Workaround: from Terminal, save the table with `arp -an > /tmp/arp.txt` right after a scan, then run again with `--arp-file /tmp/arp.txt`. Verified: on macOS 26, Windows and Linux the table is read without problems.
-- **Private MAC addresses.** iPhones, iPads and many Macs use a random address for each network: the Vendor column shows `(MAC privato/casuale)` because the manufacturer cannot be derived.
+- **Private MAC addresses.** iPhones, iPads and many Macs use a random address for each network: the Vendor column shows `(private/random MAC)` (translated into the interface language) because the manufacturer cannot be derived. Exported files always contain the English text `(private/random MAC)`.
 - **Banners:** plain HTTP and services that speak first (SSH, FTP, SMTP...). HTTPS ports are not probed.
 - **Scan time is dominated by the timeouts of hosts that do not answer.** With the default values a free address costs about 7 seconds (1 + 3 + 3, because of the extra attempts): a `/24` takes about 15 seconds; a `/16` with 200 hosts in parallel takes about 40 minutes, reduced to about five and a half minutes with `--retries 0`.
 - **Open-file limit.** Netward raises the process limit up to 10240 and lowers its concurrency automatically if that is not enough, warning you. On a large network with a low limit the scan will be slower, but the results remain correct.
@@ -143,6 +142,12 @@ Detection is designed for people who look for free addresses: it prefers to repo
 - On ports found open: for HTTP ports (80, 8000, 8008, 8080, 8888) a `HEAD /` request with `User-Agent: netward`, **which is visible in server logs**; on other ports it only listens and sends no data.
 
 Netward sends no data elsewhere and contains no telemetry. The only connections it makes are the scan itself, to the addresses you choose.
+
+## Languages
+
+Netward speaks **English** and **Italian**, in both the graphical interface and the command-line program. The language is chosen automatically from the system settings; you can force it with `--lang en` (or the `NETWARD_LANG` variable) on the command line, and from **Tools > Preferences > Language** in the graphical interface. Exported files (CSV, JSON, TXT) are the same in every language.
+
+More languages are welcome, and you do not need to know Rust: a translation is one text file. See [docs/TRANSLATING.md](docs/TRANSLATING.md). Known limits: the error messages of the command-line parser (for example an unknown option) are always in English, and the graphical interface can currently display only languages written in the Latin, Cyrillic or Greek alphabets.
 
 ## Project layout
 
@@ -158,7 +163,7 @@ The project was written with the help of a local AI model, following the rules i
 
 ## Ideas for future versions
 
-NetBIOS and mDNS for names and standby devices, custom commands on a host (ssh, ping, open in browser), saved column widths, HTTPS banners, an English interface.
+NetBIOS and mDNS for names and standby devices, custom commands on a host (ssh, ping, open in browser), saved column widths, HTTPS banners, more interface languages.
 
 ## License
 

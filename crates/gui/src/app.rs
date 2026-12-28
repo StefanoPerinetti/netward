@@ -278,19 +278,81 @@ pub struct App {
     language: String,
 }
 
+/// Impostazioni caricate dal file con gli errori come dati strutturati
+/// (T7.8): il testo dei messaggi viene costruito solo dopo, nella lingua
+/// in uso (vedi `App::from_loaded`).
+struct LoadedConfig {
+    start_ip: String,
+    end_ip: String,
+    prefs: Preferences,
+    only_alive: bool,
+    visible_columns: Vec<Column>,
+    /// Lingua scelta nel file ("auto" se assente o se il file e illeggibile).
+    language: String,
+    /// Errori di caricamento del file, senza testo (in ordine).
+    load_errors: Vec<settings::LoadError>,
+    /// Preferenze originali non valide, se la validazione e fallita.
+    invalid_prefs: Option<Preferences>,
+}
+
+/// Carica le impostazioni da `config_path` senza formattare messaggi.
+/// Senza percorso usa i valori predefiniti (nessun errore).
+fn load_config(config_path: Option<&Path>) -> LoadedConfig {
+    let mut start_ip = "192.168.1.1".to_string();
+    let mut end_ip = "192.168.1.254".to_string();
+    let mut prefs = Preferences::default();
+    let mut only_alive = true;
+    let mut visible_columns = Settings::default().columns();
+    // Lingua (T7.5): "auto" finche un file di impostazioni non dice altro.
+    let mut language = "auto".to_string();
+    let mut load_errors = Vec::new();
+    let mut invalid_prefs = None;
+    if let Some(path) = config_path {
+        let (s, err) = settings::load_structured(path);
+        if let Some(e) = err {
+            load_errors.push(e);
+        }
+        let (p, invalid) = s.preferences_structured();
+        invalid_prefs = invalid;
+        // Calcolo i valori posseduti finche `s` e integro, poi muovo i campi.
+        let cols = s.columns();
+        let only = s.only_alive;
+        start_ip = s.start_ip;
+        end_ip = s.end_ip;
+        language = s.language;
+        prefs = p;
+        only_alive = only;
+        visible_columns = cols;
+    }
+    LoadedConfig {
+        start_ip,
+        end_ip,
+        prefs,
+        only_alive,
+        visible_columns,
+        language,
+        load_errors,
+        invalid_prefs,
+    }
+}
+
 impl App {
     /// Crea l'app con i valori iniziali di default, usando il vero file di
     /// configurazione dell'utente. E il punto d'ingresso per `main.rs`;
     /// i test usano `with_config_path` per non toccare la cartella reale.
-    /// Dopo aver caricato le impostazioni, applica la lingua scelta
-    /// (T7.5): `detect_language` risolve "auto" con la variabile
-    /// `NETWARD_LANG` e la lingua del sistema. La lingua globale viene
-    /// cambiata solo qui: `with_config_path` (usata dai test) non la tocca,
-    /// nei test si usa `i18n::with_language`.
+    ///
+    /// T7.8: carica le impostazioni con errori strutturati, applica la
+    /// lingua scelta (T7.5: `detect_language` risolve "auto" con la
+    /// variabile `NETWARD_LANG` e la lingua del sistema) e solo dopo
+    /// costruisce i messaggi (`from_loaded`), cosi il messaggio di avvio
+    /// (file illeggibile, TOML corrotto, ...) e nella lingua dell'utente.
+    /// La lingua globale viene cambiata solo qui: `with_config_path`
+    /// (usata dai test) non la tocca, nei test si usa `i18n::with_language`.
     pub fn new() -> Self {
-        let app = Self::with_config_path(default_config_path());
-        i18n::set_language(i18n::detect_language(None, Some(&app.language)));
-        app
+        let path = default_config_path();
+        let loaded = load_config(path.as_deref());
+        i18n::set_language(i18n::detect_language(None, Some(&loaded.language)));
+        Self::from_loaded(loaded, path)
     }
 
     /// Crea l'app con i valori iniziali di default e un percorso di
@@ -300,7 +362,27 @@ impl App {
     /// Le impostazioni salvate su file (se presenti) sovrascrivono i
     /// default; un file mancante o corrotto non blocca l'avvio e produce
     /// al piu un messaggio nella barra di stato.
+    ///
+    /// Comportamento invariato da T7.8: i messaggi sono costruiti nella
+    /// lingua in uso al momento della chiamata (nei test e la lingua
+    /// predefinita o fissata con `with_language`); la lingua globale non
+    /// viene cambiata qui.
+    ///
+    /// Punto d'ingresso dei test (T7.8): `App::new` non lo usa piu perche
+    /// deve applicare la lingua prima di costruire i messaggi; il codice di
+    /// produzione usa `load_config` + `from_loaded` direttamente. Restano
+    /// invariati comportamento e firma.
+    #[cfg(test)]
     pub fn with_config_path(config_path: Option<PathBuf>) -> Self {
+        let loaded = load_config(config_path.as_deref());
+        Self::from_loaded(loaded, config_path)
+    }
+
+    /// Costruisce l'App dai dati caricati. Crea il worker (un solo
+    /// runtime) e formatta i messaggi di avvio nella lingua in uso al
+    /// momento della chiamata: `new` l'ha gia impostata da quella scelta
+    /// dall'utente, `with_config_path` usa la lingua corrente.
+    fn from_loaded(loaded: LoadedConfig, config_path: Option<PathBuf>) -> Self {
         let mut state = AppState::new();
         let worker = match Worker::new() {
             Ok(w) => Some(w),
@@ -312,37 +394,18 @@ impl App {
                 None
             }
         };
-        // Caricamento delle impostazioni dal file di configurazione, se c'e.
-        let mut start_ip = "192.168.1.1".to_string();
-        let mut end_ip = "192.168.1.254".to_string();
-        let mut prefs = Preferences::default();
-        let mut only_alive = true;
-        let mut visible_columns = Settings::default().columns();
-        // Lingua (T7.5): "auto" finche un file di impostazioni non dice
-        // altro. La lingua globale NON viene cambiata qui (vedi `new`).
-        let mut language = "auto".to_string();
+        // Messaggi di avvio, nella lingua in uso (T7.8).
         let mut messages: Vec<String> = Vec::new();
         if let Some(path) = &config_path {
-            let (s, msg) = settings::load_from(path);
-            if let Some(m) = msg {
-                messages.push(m);
+            for err in &loaded.load_errors {
+                messages.push(settings::format_load_error(err, path));
             }
-            let (p, msg) = s.preferences();
-            if let Some(m) = msg {
-                messages.push(m);
+            if let Some(invalid) = &loaded.invalid_prefs {
+                messages.push(settings::format_prefs_error(invalid));
             }
-            // Calcolo i valori posseduti finche `s` e integro, poi muovo i campi.
-            let cols = s.columns();
-            let only = s.only_alive;
-            start_ip = s.start_ip;
-            end_ip = s.end_ip;
-            prefs = p;
-            only_alive = only;
-            visible_columns = cols;
-            language = s.language;
         }
-        state.set_only_alive(only_alive);
-        state.visible_columns = visible_columns;
+        state.set_only_alive(loaded.only_alive);
+        state.visible_columns = loaded.visible_columns;
         if !messages.is_empty() {
             let msg = messages.join(" ");
             state.status_message = if state.status_message.is_empty() {
@@ -351,11 +414,12 @@ impl App {
                 format!("{} {msg}", state.status_message)
             };
         }
+        let prefs = loaded.prefs;
         Self {
             state,
             worker,
-            start_ip,
-            end_ip,
+            start_ip: loaded.start_ip,
+            end_ip: loaded.end_ip,
             search_text: String::new(),
             prefs: prefs.clone(),
             config_path,
@@ -365,7 +429,7 @@ impl App {
             prefs_open: false,
             prefs_draft: prefs,
             prefs_error: String::new(),
-            language,
+            language: loaded.language,
         }
     }
 
@@ -1521,5 +1585,42 @@ mod tests {
     fn with_config_path_senza_file_language_auto() {
         let app = App::with_config_path(None);
         assert_eq!(app.language, "auto");
+    }
+
+    /// T7.8: il messaggio di avvio per un file corrotto e costruito nella
+    /// lingua in uso al momento della formattazione. Un file corrotto non
+    /// puo portare il proprio campo `language` (il TOML non si legge), quindi
+    /// la lingua italiana e fissata per il solo thread di test con
+    /// `with_language`: in produzione `App::new` legge `language` dal file e
+    /// lo applica prima di `from_loaded`. La lingua globale non viene
+    /// cambiata (solo `App::new` lo fa, mai nei test).
+    #[test]
+    fn messaggio_di_avvio_in_italiano_con_file_corrotto() {
+        i18n::with_language("it", || {
+            static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let dir = std::env::temp_dir().join(format!(
+                "netward_gui_app_corrotto_{}_{}",
+                std::process::id(),
+                n
+            ));
+            let path = dir.join("config.toml");
+            std::fs::create_dir_all(&dir).expect("cartella di test creata");
+            // TOML non valido: errore di sintassi alla riga 2.
+            std::fs::write(&path, "timeout_ms = 500\nthreads = = 50\n")
+                .expect("file di test scritto");
+            let loaded = load_config(Some(path.as_path()));
+            // Il file corrotto produce un errore strutturato (senza testo) e
+            // la lingua non e leggibile: resta il predefinito "auto".
+            assert_eq!(loaded.load_errors.len(), 1);
+            assert_eq!(loaded.language, "auto");
+            // Il messaggio di avvio, formattato nella lingua in uso (qui
+            // italiana), e in italiano e riporta percorso e numero di riga.
+            let msg = settings::format_load_error(&loaded.load_errors[0], &path);
+            assert!(msg.contains("non valide"), "msg: {msg}");
+            assert!(msg.contains("(riga 2)"), "msg: {msg}");
+            assert!(msg.contains("valori predefiniti"), "msg: {msg}");
+            std::fs::remove_dir_all(&dir).ok();
+        });
     }
 }
