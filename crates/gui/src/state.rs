@@ -528,12 +528,14 @@ pub fn cell_text(r: &HostResult, col: Column) -> String {
     match col {
         Column::Ip => r.ip.to_string(),
         Column::Status => {
+            // Stati tradotti (T7.6): l'ordinamento per questa colonna usa
+            // pero i dati (`is_alive`), non questo testo (vedi compare_rows).
             if r.is_alive() {
-                "vivo".to_string()
+                i18n::tr("gui_status_alive")
             } else if ping_error(r) {
-                "errore".to_string()
+                i18n::tr("gui_status_error")
             } else {
-                "morto".to_string()
+                i18n::tr("gui_status_dead")
             }
         }
         Column::Rtt => match rtt_of(r) {
@@ -893,19 +895,23 @@ mod tests {
         assert_eq!(build_target_string("10.0.0.0/24", ""), "10.0.0.0/24");
     }
 
+    /// La formattazione delle celle in italiano (T7.6): gli stati della
+    /// colonna Stato sono tradotti, la lingua e fissata per il test.
     #[test]
     fn cell_text_formatta_i_campi() {
-        let r = host("10.0.0.1", Some(12), Some("router"), vec![22, 80]);
-        assert_eq!(cell_text(&r, Column::Ip), "10.0.0.1");
-        assert_eq!(cell_text(&r, Column::Status), "vivo");
-        assert_eq!(cell_text(&r, Column::Rtt), "12 ms");
-        assert_eq!(cell_text(&r, Column::Hostname), "router");
-        assert_eq!(cell_text(&r, Column::Ports), "22,80");
-        let dead = host("10.0.0.2", None, None, vec![]);
-        assert_eq!(cell_text(&dead, Column::Status), "morto");
-        assert_eq!(cell_text(&dead, Column::Rtt), "-");
-        assert_eq!(cell_text(&dead, Column::Hostname), "-");
-        assert_eq!(cell_text(&dead, Column::Ports), "-");
+        i18n::with_language("it", || {
+            let r = host("10.0.0.1", Some(12), Some("router"), vec![22, 80]);
+            assert_eq!(cell_text(&r, Column::Ip), "10.0.0.1");
+            assert_eq!(cell_text(&r, Column::Status), "vivo");
+            assert_eq!(cell_text(&r, Column::Rtt), "12 ms");
+            assert_eq!(cell_text(&r, Column::Hostname), "router");
+            assert_eq!(cell_text(&r, Column::Ports), "22,80");
+            let dead = host("10.0.0.2", None, None, vec![]);
+            assert_eq!(cell_text(&dead, Column::Status), "morto");
+            assert_eq!(cell_text(&dead, Column::Rtt), "-");
+            assert_eq!(cell_text(&dead, Column::Hostname), "-");
+            assert_eq!(cell_text(&dead, Column::Ports), "-");
+        });
     }
 
     #[test]
@@ -1225,15 +1231,31 @@ mod tests {
         assert_eq!(error_count(&tre), 2);
     }
 
+    /// Gli stati della cella in italiano (T7.6).
     #[test]
     fn cell_text_status_errore_con_ping_error() {
-        let r = error_host("10.0.0.1");
-        assert_eq!(cell_text(&r, Column::Status), "errore");
-        // Vivo e morto restano invariati.
-        let vivo = host("10.0.0.2", Some(1), None, vec![]);
-        assert_eq!(cell_text(&vivo, Column::Status), "vivo");
-        let morto = host("10.0.0.3", None, None, vec![]);
-        assert_eq!(cell_text(&morto, Column::Status), "morto");
+        i18n::with_language("it", || {
+            let r = error_host("10.0.0.1");
+            assert_eq!(cell_text(&r, Column::Status), "errore");
+            // Vivo e morto restano invariati.
+            let vivo = host("10.0.0.2", Some(1), None, vec![]);
+            assert_eq!(cell_text(&vivo, Column::Status), "vivo");
+            let morto = host("10.0.0.3", None, None, vec![]);
+            assert_eq!(cell_text(&morto, Column::Status), "morto");
+        });
+    }
+
+    /// Gli stati della cella in inglese (T7.6): "alive", "dead", "error".
+    #[test]
+    fn cell_text_status_in_inglese() {
+        i18n::with_language("en", || {
+            let vivo = host("10.0.0.1", Some(1), None, vec![]);
+            assert_eq!(cell_text(&vivo, Column::Status), "alive");
+            let morto = host("10.0.0.2", None, None, vec![]);
+            assert_eq!(cell_text(&morto, Column::Status), "dead");
+            let err = error_host("10.0.0.3");
+            assert_eq!(cell_text(&err, Column::Status), "error");
+        });
     }
 
     #[test]

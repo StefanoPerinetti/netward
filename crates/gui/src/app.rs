@@ -689,19 +689,25 @@ impl App {
         // La richiesta di chiusura passa da un flag: `open` e borrowato da
         // `Window::open` per tutta la durata di `show`.
         let mut close_requested = false;
-        egui::Window::new("Esporta")
+        // Id fisso (non derivato dal titolo): cambiare lingua non azzera
+        // posizione e stato della finestra (T7.6). `Id::unique` e l'equivalente
+        // non deprecato di `Id::new` (hash con semi fissi: id stabile).
+        egui::Window::new(i18n::tr("gui_export_title"))
+            .id(egui::Id::unique("export_window"))
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Percorso:");
+                    ui.label(i18n::tr("gui_export_path"));
                     ui.text_edit_singleline(&mut self.export_path);
-                    if ui.button("Sfoglia...").clicked() {
+                    if ui.button(i18n::tr("gui_export_browse")).clicked() {
                         self.browse_export();
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Formato:");
+                    ui.label(i18n::tr("gui_export_format"));
+                    // Le etichette dei formati (CSV, JSON, TXT) non si
+                    // traducono: sono nomi di formato (T7.6).
                     egui::ComboBox::from_id_salt("export_format")
                         .selected_text(export_format_name(self.export_format))
                         .show_ui(ui, |ui| {
@@ -718,7 +724,7 @@ impl App {
                         });
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("Salva").clicked() && self.do_export() {
+                    if ui.button(i18n::tr("gui_export_save")).clicked() && self.do_export() {
                         close_requested = true;
                     }
                 });
@@ -750,10 +756,13 @@ impl App {
     /// proprio il nostro caso.
     fn browse_export(&mut self) {
         let (dir, name) = dialog_start(&self.export_path, self.export_format);
-        let mut dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(
-            export_format_name(self.export_format),
-            &[export_extension(self.export_format)],
-        );
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(i18n::tr("gui_export_dialog_title"))
+            .set_file_name(&name)
+            .add_filter(
+                export_format_name(self.export_format),
+                &[export_extension(self.export_format)],
+            );
         if let Some(dir) = dir {
             dialog = dialog.set_directory(dir);
         }
@@ -769,7 +778,7 @@ impl App {
     fn do_export(&mut self) -> bool {
         let path = self.export_path.trim().to_string();
         if path.is_empty() {
-            self.state.status_message = "Percorso di export vuoto.".to_string();
+            self.state.status_message = i18n::tr("gui_export_empty_path");
             return false;
         }
         let format = self.export_format;
@@ -777,11 +786,21 @@ impl App {
         sort_rows_by_ip(&mut rows);
         match write_export(&rows, format, Path::new(&path)) {
             Ok(()) => {
-                self.state.status_message = format!("Esportate {} righe in {path}", rows.len());
+                self.state.status_message = i18n::tr_args(
+                    "gui_export_success",
+                    &[("count", &rows.len().to_string()), ("path", &path)],
+                );
                 true
             }
             Err(e) => {
-                self.state.status_message = format!("Export fallito: {e}");
+                // Errore del core tradotto (T7.3/T7.6); per gli errori di
+                // sistema (io::Error) il testo del sistema resta com'e.
+                let detail = match &e {
+                    netward_core::CoreError::Io(io_err) => io_err.to_string(),
+                    other => i18n::describe_error(other),
+                };
+                self.state.status_message =
+                    i18n::tr_args("gui_export_failed", &[("detail", &detail)]);
                 false
             }
         }
@@ -1348,40 +1367,84 @@ mod tests {
         assert!(lines[2].starts_with("10.0.0.2,"));
     }
 
+    /// Il messaggio di esportazione riuscita in italiano (T7.6): il testo e
+    /// tradotto, la lingua e fissata per il solo thread di test.
     #[test]
     fn do_export_senza_righe_scive_file_con_solo_intestazione() {
-        let mut app = App::with_config_path(None);
-        let path = std::env::temp_dir().join(format!(
-            "netward_gui_export_test_vuoto_{}.csv",
-            std::process::id()
-        ));
-        app.export_path = path.to_string_lossy().into_owned();
-        app.export_format = ExportFormat::Csv;
-        assert!(app.do_export());
-        let content = std::fs::read_to_string(&path).expect("file leggibile");
-        std::fs::remove_file(&path).ok();
-        assert_eq!(
-            content,
-            "ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"
-        );
-        assert!(app.state.status_message.contains("0 righe"));
+        i18n::with_language("it", || {
+            let mut app = App::with_config_path(None);
+            let path = std::env::temp_dir().join(format!(
+                "netward_gui_export_test_vuoto_{}.csv",
+                std::process::id()
+            ));
+            app.export_path = path.to_string_lossy().into_owned();
+            app.export_format = ExportFormat::Csv;
+            assert!(app.do_export());
+            let content = std::fs::read_to_string(&path).expect("file leggibile");
+            std::fs::remove_file(&path).ok();
+            assert_eq!(
+                content,
+                "ip,alive,rtt_ms,hostname,open_ports,mac,vendor,banner\n"
+            );
+            assert!(app.state.status_message.contains("0 righe"));
+        });
     }
 
+    /// Il messaggio di percorso vuoto in italiano (T7.6).
     #[test]
     fn do_export_con_percorso_vuoto_segna_errore() {
-        let mut app = App::with_config_path(None);
-        app.export_path = "   ".to_string();
-        assert!(!app.do_export());
-        assert_eq!(app.state.status_message, "Percorso di export vuoto.");
+        i18n::with_language("it", || {
+            let mut app = App::with_config_path(None);
+            app.export_path = "   ".to_string();
+            assert!(!app.do_export());
+            assert_eq!(app.state.status_message, "Percorso di export vuoto.");
+        });
     }
 
+    /// L'errore di esportazione in italiano (T7.6): prefisso tradotto, il
+    /// dettaglio del sistema (io::Error) resta com'e.
     #[test]
     fn do_export_su_percorso_non_valido_segna_errore() {
-        let mut app = App::with_config_path(None);
-        // Una directory al posto del file: la creazione fallisce.
-        app.export_path = std::env::temp_dir().to_string_lossy().into_owned();
-        assert!(!app.do_export());
-        assert!(app.state.status_message.starts_with("Export fallito:"));
+        i18n::with_language("it", || {
+            let mut app = App::with_config_path(None);
+            // Una directory al posto del file: la creazione fallisce.
+            app.export_path = std::env::temp_dir().to_string_lossy().into_owned();
+            assert!(!app.do_export());
+            assert!(app.state.status_message.starts_with("Export fallito:"));
+        });
+    }
+
+    /// Il messaggio di esportazione riuscita in inglese (T7.6): segnaposto
+    /// `{count}` e `{path}` sostituiti, forma neutra senza plurali.
+    #[test]
+    fn do_export_messaggio_successo_in_inglese() {
+        i18n::with_language("en", || {
+            let mut app = App::with_config_path(None);
+            let path = std::env::temp_dir().join(format!(
+                "netward_gui_export_test_en_{}.csv",
+                std::process::id()
+            ));
+            let path_str = path.to_string_lossy().into_owned();
+            app.export_path = path_str.clone();
+            app.export_format = ExportFormat::Csv;
+            assert!(app.do_export());
+            std::fs::remove_file(&path).ok();
+            assert_eq!(
+                app.state.status_message,
+                format!("Exported 0 rows to {path_str}")
+            );
+        });
+    }
+
+    /// Il messaggio di percorso vuoto in inglese (T7.6).
+    #[test]
+    fn do_export_percorso_vuoto_in_inglese() {
+        i18n::with_language("en", || {
+            let mut app = App::with_config_path(None);
+            app.export_path = "   ".to_string();
+            assert!(!app.do_export());
+            assert_eq!(app.state.status_message, "Export path is empty.");
+        });
     }
 
     #[test]
