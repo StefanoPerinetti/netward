@@ -399,7 +399,7 @@ Decisioni dell'autore: italiano e inglese al lancio, altre lingue da contributor
 valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
 `sys-locale` autorizzata; file TOML incorporati, niente Fluent.
 
-- [ ] T7.1 Modulo `netward_core::i18n`: registro delle lingue, `tr`, `tr_args`,
+- [x] T7.1 Modulo `netward_core::i18n`: registro delle lingue, `tr`, `tr_args`,
       `set_language`, `languages`, `detect_language` (normalizzazione dei codici,
       `sys-locale`), file `crates/core/locales/en.toml` e `it.toml` con poche chiavi
       di prova; dipendenze `toml` e `sys-locale` in `core`; test (chiavi uguali tra le

@@ -2,6 +2,7 @@ pub mod config;
 pub mod export;
 pub mod fetcher;
 pub mod fetchers;
+pub mod i18n;
 pub mod limits;
 pub mod ports_spec;
 pub mod result;

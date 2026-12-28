@@ -1,0 +1,3 @@
+# Chiavi di prova del modulo i18n (T7.1): si tolgono in T7.10.
+i18n_selftest_hello = "Hello"
+i18n_selftest_count = "Items: {count}"
