@@ -31,6 +31,17 @@ pub struct Settings {
     pub retries: u32,
     pub retry_timeout_ms: u64,
     pub arp_detect: bool,
+    /// Lingua scelta dall'utente (T7.5): "auto" (lingua del sistema) oppure
+    /// un codice lingua (es. "it", "en"). I file vecchi senza questo campo
+    /// prendono "auto". Un valore sconosciuto viene conservato: la
+    /// validazione avviene al momento dell'uso (`i18n::detect_language`).
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+/// Valore predefinito del campo `language`: "auto" (lingua del sistema).
+fn default_language() -> String {
+    "auto".to_string()
 }
 
 impl Default for Settings {
@@ -58,6 +69,7 @@ impl Default for Settings {
             retries: d.retries,
             retry_timeout_ms: d.retry_timeout_ms,
             arp_detect: d.arp_detect,
+            language: default_language(),
         }
     }
 }
@@ -206,7 +218,10 @@ impl Settings {
         }
     }
 
-    /// Costruisce `Settings` dai valori correnti dell'applicazione.
+    /// Costruisce `Settings` dai valori correnti dell'applicazione. Il campo
+    /// `language` non fa parte dei valori passati: riceve il predefinito
+    /// "auto" perche la lingua e gestita da `App` (vedi `save_settings`,
+    /// che lo sovrascrive con la scelta dell'utente prima di salvare).
     pub fn from_app(
         prefs: &Preferences,
         start_ip: &str,
@@ -227,6 +242,7 @@ impl Settings {
             retries: prefs.retries,
             retry_timeout_ms: prefs.retry_timeout_ms,
             arp_detect: prefs.arp_detect,
+            language: default_language(),
         }
     }
 }
@@ -430,6 +446,62 @@ mod tests {
         assert_eq!(s.retries, d.retries);
         assert_eq!(s.retry_timeout_ms, d.retry_timeout_ms);
         assert_eq!(s.arp_detect, d.arp_detect);
+        // Il campo language (T7.5) assenti prende "auto".
+        assert_eq!(s.language, "auto");
+        cleanup(&dir);
+    }
+
+    /// Round-trip del campo `language` (T7.5): il valore scelto viene
+    /// salvato e ricaricato invariato.
+    #[test]
+    fn round_trip_con_language() {
+        let dir =
+            std::env::temp_dir().join(format!("netward_settings_lang_{}", std::process::id()));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let s = Settings {
+            language: "it".to_string(),
+            ..Settings::default()
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.language, "it");
+        assert!(msg.is_none());
+        cleanup(&dir);
+    }
+
+    /// File vecchio senza il campo `language` (T7.5): prende "auto".
+    #[test]
+    fn file_vecchio_senza_language_prende_auto() {
+        let dir = std::env::temp_dir().join(format!(
+            "netward_settings_lang_vecchio_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // File come prima di T7.5: nessun campo language.
+        std::fs::write(&path, "timeout_ms = 500\nthreads = 50\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.language, "auto");
+        cleanup(&dir);
+    }
+
+    /// Valore sconosciuto conservato (T7.5): la validazione avviene al
+    /// momento dell'uso, non al caricamento.
+    #[test]
+    fn language_sconosciuto_conservato() {
+        let dir =
+            std::env::temp_dir().join(format!("netward_settings_lang_xx_{}", std::process::id()));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "language = \"xx\"\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.language, "xx");
         cleanup(&dir);
     }
 

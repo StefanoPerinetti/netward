@@ -23,26 +23,14 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Nome mostrato nell'intestazione per ciascuna colonna.
-fn column_name(col: Column) -> &'static str {
-    match col {
-        Column::Ip => "Ip",
-        Column::Status => "Stato",
-        Column::Rtt => "RTT",
-        Column::Hostname => "Hostname",
-        Column::Ports => "Porte",
-        Column::Mac => "MAC",
-        Column::Vendor => "Vendor",
-        Column::Banner => "Banner",
-    }
-}
-
 /// Stringa descrittiva delle colonne visibili: entra nell'id della tabella
-/// cosi ogni combinazione di colonne ricorda le proprie larghezze.
+/// cosi ogni combinazione di colonne ricorda le proprie larghezze. Usa
+/// `Column::name()` (l'identificatore stabile, non tradotto): cambiare
+/// lingua non azzera le larghezze ricordate (T7.5).
 fn columns_signature(columns: &[Column]) -> String {
     columns
         .iter()
-        .map(|c| column_name(*c))
+        .map(|c| c.name())
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -234,6 +222,31 @@ fn write_export(
     Ok(())
 }
 
+/// Voci del selettore della lingua nelle Preferenze (T7.5): "auto" (con
+/// l'etichetta tradotta "Automatica"/"Automatic") seguita dalle lingue del
+/// registro `i18n::languages()`, ciascuna col proprio nome nella propria
+/// lingua. Funzione pura: si testa con `with_language`.
+fn language_items() -> Vec<(String, String)> {
+    let mut items = vec![("auto".to_string(), i18n::tr("gui_lang_auto"))];
+    items.extend(
+        i18n::languages()
+            .into_iter()
+            .map(|(code, name)| (code.to_string(), name.to_string())),
+    );
+    items
+}
+
+/// Etichetta mostrata dal selettore per l'impostazione corrente: la voce
+/// con codice uguale a `current`, oppure il valore grezzo se sconosciuto
+/// (la validazione avviene al momento dell'uso, in `detect_language`).
+fn language_selected_label(current: &str) -> String {
+    language_items()
+        .into_iter()
+        .find(|(code, _)| code == current)
+        .map(|(_, label)| label)
+        .unwrap_or_else(|| current.to_string())
+}
+
 /// Applicazione egui: possiede stato, worker e campi di input.
 pub struct App {
     state: AppState,
@@ -258,14 +271,25 @@ pub struct App {
     prefs_open: bool,
     prefs_draft: Preferences,
     prefs_error: String,
+    /// Lingua scelta dall'utente (T7.5): "auto" oppure un codice lingua.
+    /// Caricata dalle impostazioni all'avvio e aggiornata dal selettore
+    /// nelle Preferenze; viene salvata con `save_settings`.
+    language: String,
 }
 
 impl App {
     /// Crea l'app con i valori iniziali di default, usando il vero file di
     /// configurazione dell'utente. E il punto d'ingresso per `main.rs`;
     /// i test usano `with_config_path` per non toccare la cartella reale.
+    /// Dopo aver caricato le impostazioni, applica la lingua scelta
+    /// (T7.5): `detect_language` risolve "auto" con la variabile
+    /// `NETWARD_LANG` e la lingua del sistema. La lingua globale viene
+    /// cambiata solo qui: `with_config_path` (usata dai test) non la tocca,
+    /// nei test si usa `i18n::with_language`.
     pub fn new() -> Self {
-        Self::with_config_path(default_config_path())
+        let app = Self::with_config_path(default_config_path());
+        i18n::set_language(i18n::detect_language(None, Some(&app.language)));
+        app
     }
 
     /// Crea l'app con i valori iniziali di default e un percorso di
@@ -290,6 +314,9 @@ impl App {
         let mut prefs = Preferences::default();
         let mut only_alive = true;
         let mut visible_columns = Settings::default().columns();
+        // Lingua (T7.5): "auto" finche un file di impostazioni non dice
+        // altro. La lingua globale NON viene cambiata qui (vedi `new`).
+        let mut language = "auto".to_string();
         let mut messages: Vec<String> = Vec::new();
         if let Some(path) = &config_path {
             let (s, msg) = settings::load_from(path);
@@ -308,6 +335,7 @@ impl App {
             prefs = p;
             only_alive = only;
             visible_columns = cols;
+            language = s.language;
         }
         state.set_only_alive(only_alive);
         state.visible_columns = visible_columns;
@@ -333,23 +361,27 @@ impl App {
             prefs_open: false,
             prefs_draft: prefs,
             prefs_error: String::new(),
+            language,
         }
     }
 
     /// Salva le impostazioni correnti sul file di configurazione. Gli errori
     /// di salvataggio vanno in `status_message` senza panic. Se il percorso
-    /// non e determinabile non fa nulla.
+    /// non e determinabile non fa nulla. La lingua scelta (T7.5) viene
+    /// scritta nel file: `Settings::from_app` usa il predefinito "auto",
+    /// qui si sovrascrive con `self.language`.
     fn save_settings(&mut self) {
         let Some(path) = self.config_path.clone() else {
             return;
         };
-        let s = Settings::from_app(
+        let mut s = Settings::from_app(
             &self.prefs,
             &self.start_ip,
             &self.end_ip,
             self.state.only_alive,
             &self.state.visible_columns,
         );
+        s.language = self.language.clone();
         if let Err(e) = settings::save_to(&path, &s) {
             self.state.status_message = format!("Salvataggio preferenze fallito: {e}");
         }
@@ -387,8 +419,7 @@ impl App {
             }
         };
         let Some(worker) = self.worker.as_mut() else {
-            self.state.status_message =
-                "Runtime non disponibile: riavvia l'applicazione.".to_string();
+            self.state.status_message = i18n::tr("gui_runtime_unavailable");
             return;
         };
         // Avviso di concorrenza ridotta per il limite di file aperti: il
@@ -422,25 +453,36 @@ impl App {
         self.state.phase = ScanPhase::Stopping;
     }
 
+    /// Applica la lingua scelta nelle Preferenze (T7.5): aggiorna
+    /// `language` ("auto" o il codice), cambia subito la lingua in uso
+    /// (`detect_language` risolve "auto" con `NETWARD_LANG` e la lingua del
+    /// sistema) e salva le impostazioni. Chiamata solo dalla UI: i test non
+    /// devono cambiare la lingua globale (usano `i18n::with_language`).
+    fn set_language(&mut self, code: &str) {
+        self.language = code.to_string();
+        i18n::set_language(i18n::detect_language(None, Some(&self.language)));
+        self.save_settings();
+    }
+
     /// Pannello superiore: campi IP, pulsanti Avvia/Ferma e avanzamento.
     fn show_top_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let phase = self.state.phase;
         let can_start = !matches!(phase, ScanPhase::Running | ScanPhase::Stopping);
         let can_stop = phase == ScanPhase::Running;
         ui.horizontal(|ui| {
-            ui.label("IP iniziale:");
+            ui.label(i18n::tr("gui_top_start_ip"));
             ui.text_edit_singleline(&mut self.start_ip);
-            ui.label("IP finale:");
+            ui.label(i18n::tr("gui_top_end_ip"));
             ui.text_edit_singleline(&mut self.end_ip);
             if ui
-                .add_enabled(can_start, egui::Button::new("Avvia"))
+                .add_enabled(can_start, egui::Button::new(i18n::tr("gui_scan_start")))
                 .clicked()
             {
                 self.save_settings();
                 self.start_scan(ctx);
             }
             if ui
-                .add_enabled(can_stop, egui::Button::new("Ferma"))
+                .add_enabled(can_stop, egui::Button::new(i18n::tr("gui_scan_stop")))
                 .clicked()
             {
                 self.stop_scan();
@@ -456,16 +498,19 @@ impl App {
     fn show_filter_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let mut only_alive = self.state.only_alive;
-            if ui.checkbox(&mut only_alive, "Solo host vivi").changed() {
+            if ui
+                .checkbox(&mut only_alive, i18n::tr("gui_filter_only_alive"))
+                .changed()
+            {
                 self.state.set_only_alive(only_alive);
                 self.save_settings();
             }
-            ui.label("Cerca:");
+            ui.label(i18n::tr("gui_filter_search"));
             ui.text_edit_singleline(&mut self.search_text);
             if self.search_text != self.state.text_filter {
                 self.state.set_text_filter(self.search_text.clone());
             }
-            ui.menu_button("Colonne", |ui| {
+            ui.menu_button(i18n::tr("gui_menu_columns"), |ui| {
                 // I cambi vengono raccolti dentro il ciclo e applicati dopo,
                 // per evitare conflitti di borrow su `visible_columns`.
                 let mut toggled: Vec<Column> = Vec::new();
@@ -477,7 +522,7 @@ impl App {
                     let locked = is_visible && self.state.visible_columns.len() == 1;
                     let mut checked = is_visible;
                     if ui
-                        .add_enabled(!locked, egui::Checkbox::new(&mut checked, column_name(col)))
+                        .add_enabled(!locked, egui::Checkbox::new(&mut checked, col.label()))
                         .changed()
                     {
                         toggled.push(col);
@@ -557,7 +602,10 @@ impl App {
                                     Some((c, SortDir::Desc)) if c == col => " v",
                                     _ => "",
                                 };
-                                let title = format!("{}{arrow}", column_name(col));
+                                // Etichetta tradotta (T7.5): l'id della
+                                // tabella usa invece `columns_signature`,
+                                // basata su `name()` (stabile tra le lingue).
+                                let title = format!("{}{arrow}", col.label());
                                 if ui.add(egui::Button::new(title).frame(false)).clicked() {
                                     sort_click = Some(col);
                                 }
@@ -593,7 +641,10 @@ impl App {
         let shown = self.state.view().len();
         let total = self.state.rows.len();
         ui.horizontal(|ui| {
-            ui.label(format!("Mostrati {shown} di {total}"));
+            ui.label(i18n::tr_args(
+                "gui_status_shown",
+                &[("shown", &shown.to_string()), ("total", &total.to_string())],
+            ));
             ui.separator();
             let msg = &self.state.status_message;
             if msg.is_empty() {
@@ -609,18 +660,18 @@ impl App {
     fn show_menu_bar(&mut self, ui: &mut egui::Ui) {
         // In egui 0.38 `egui::menu::bar` e stato sostituito da `MenuBar`.
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
+            ui.menu_button(i18n::tr("gui_menu_file"), |ui| {
                 let has_rows = !self.state.rows.is_empty();
                 if ui
-                    .add_enabled(has_rows, egui::Button::new("Esporta..."))
+                    .add_enabled(has_rows, egui::Button::new(i18n::tr("gui_menu_export")))
                     .clicked()
                 {
                     self.export_open = true;
                     ui.close();
                 }
             });
-            ui.menu_button("Strumenti", |ui| {
-                if ui.button("Preferenze...").clicked() {
+            ui.menu_button(i18n::tr("gui_menu_tools"), |ui| {
+                if ui.button(i18n::tr("gui_menu_prefs")).clicked() {
                     // La bozza riparte dalle preferenze applicate: le modifiche
                     // non applicate di una sessione precedente si perdono.
                     self.prefs_draft = self.prefs.clone();
@@ -749,6 +800,24 @@ impl App {
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
+                // Selettore della lingua (T7.5): applicato subito, il resto
+                // della finestra sara tradotto in T7.7. Id fisso (non
+                // derivato dal testo): cambiare lingua non cambia lidentita
+                // del widget.
+                let items = language_items();
+                let selected = language_selected_label(&self.language);
+                ui.horizontal(|ui| {
+                    ui.label(i18n::tr("gui_prefs_language"));
+                    egui::ComboBox::from_id_salt("prefs_language")
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            for (code, label) in &items {
+                                if ui.selectable_label(*code == self.language, label).clicked() {
+                                    self.set_language(code);
+                                }
+                            }
+                        });
+                });
                 ui.horizontal(|ui| {
                     ui.label("Timeout (ms):");
                     ui.add(
@@ -885,16 +954,30 @@ impl eframe::App for App {
 mod tests {
     use super::*;
 
+    /// Le intestazioni delle colonne passano da `label()` (T7.5): in
+    /// italiano i testi sono quelli precedenti, in inglese sono tradotti.
     #[test]
-    fn column_name_copre_tutte_le_colonne() {
-        assert_eq!(column_name(Column::Ip), "Ip");
-        assert_eq!(column_name(Column::Status), "Stato");
-        assert_eq!(column_name(Column::Rtt), "RTT");
-        assert_eq!(column_name(Column::Hostname), "Hostname");
-        assert_eq!(column_name(Column::Ports), "Porte");
-        assert_eq!(column_name(Column::Mac), "MAC");
-        assert_eq!(column_name(Column::Vendor), "Vendor");
-        assert_eq!(column_name(Column::Banner), "Banner");
+    fn label_delle_colonne_in_italiano_e_inglese() {
+        i18n::with_language("it", || {
+            assert_eq!(Column::Ip.label(), "Ip");
+            assert_eq!(Column::Status.label(), "Stato");
+            assert_eq!(Column::Rtt.label(), "RTT");
+            assert_eq!(Column::Hostname.label(), "Hostname");
+            assert_eq!(Column::Ports.label(), "Porte");
+            assert_eq!(Column::Mac.label(), "MAC");
+            assert_eq!(Column::Vendor.label(), "Vendor");
+            assert_eq!(Column::Banner.label(), "Banner");
+        });
+        i18n::with_language("en", || {
+            assert_eq!(Column::Ip.label(), "IP");
+            assert_eq!(Column::Status.label(), "Status");
+            assert_eq!(Column::Rtt.label(), "RTT");
+            assert_eq!(Column::Hostname.label(), "Hostname");
+            assert_eq!(Column::Ports.label(), "Ports");
+            assert_eq!(Column::Mac.label(), "MAC");
+            assert_eq!(Column::Vendor.label(), "Vendor");
+            assert_eq!(Column::Banner.label(), "Banner");
+        });
     }
 
     #[test]
@@ -957,6 +1040,50 @@ mod tests {
             columns_signature(&[Column::Ip, Column::Ports]),
             columns_signature(&[Column::Ports, Column::Ip])
         );
+    }
+
+    /// La firma usa `name()` (identificatore stabile): cambiare lingua non
+    /// deve azzerare le larghezze delle colonne ricordate da egui (T7.5).
+    #[test]
+    fn columns_signature_uguale_in_en_e_it() {
+        let cols = [Column::Ip, Column::Status, Column::Ports];
+        let it = i18n::with_language("it", || columns_signature(&cols));
+        let en = i18n::with_language("en", || columns_signature(&cols));
+        assert_eq!(it, en);
+        assert_eq!(it, "Ip,Stato,Porte");
+    }
+
+    /// Il selettore della lingua (T7.5): "auto" in cima con l'etichetta
+    /// tradotta, poi le lingue del registro col proprio nome.
+    #[test]
+    fn language_items_auto_in_cima_e_lingue_del_registro() {
+        i18n::with_language("it", || {
+            let items = language_items();
+            assert_eq!(items[0], ("auto".to_string(), "Automatica".to_string()));
+            // Le lingue del registro ci sono tutte, col nome proprio.
+            for (code, name) in i18n::languages() {
+                assert!(items.contains(&(code.to_string(), name.to_string())));
+            }
+        });
+        i18n::with_language("en", || {
+            let items = language_items();
+            assert_eq!(items[0], ("auto".to_string(), "Automatic".to_string()));
+            assert!(items.contains(&("it".to_string(), "Italiano".to_string())));
+        });
+    }
+
+    /// L'etichetta selezionata segue l'impostazione corrente; un valore
+    /// sconosciuto viene mostrato grezzo (la validazione e al momento
+    /// dell'uso, T7.5).
+    #[test]
+    fn language_selected_label_conosce_auto_e_codici_e_mostra_il_grezzo() {
+        i18n::with_language("it", || {
+            assert_eq!(language_selected_label("auto"), "Automatica");
+            assert_eq!(language_selected_label("it"), "Italiano");
+            assert_eq!(language_selected_label("en"), "English");
+            // Valore sconosciuto: mostrato com'e (nessun panic).
+            assert_eq!(language_selected_label("xx"), "xx");
+        });
     }
 
     #[test]
@@ -1301,5 +1428,31 @@ mod tests {
         assert_eq!(app.prefs.timeout_ms, 500);
         assert!(app.state.status_message.is_empty());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `with_config_path` carica il campo `language` dal file (T7.5) ma NON
+    /// cambia la lingua globale (lo fa solo `App::new`, mai nei test).
+    #[test]
+    fn with_config_path_carica_language_senza_toccare_il_globale() {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("netward_gui_app_lang_{}_{}", std::process::id(), n));
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).expect("cartella di test creata");
+        std::fs::write(&path, "language = \"it\"\n").expect("file di test scritto");
+        let before = i18n::current_language();
+        let app = App::with_config_path(Some(path.clone()));
+        assert_eq!(app.language, "it");
+        // La lingua globale non e cambiata da with_config_path.
+        assert_eq!(i18n::current_language(), before);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Senza file di impostazioni `language` vale "auto" (T7.5).
+    #[test]
+    fn with_config_path_senza_file_language_auto() {
+        let app = App::with_config_path(None);
+        assert_eq!(app.language, "auto");
     }
 }

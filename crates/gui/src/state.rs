@@ -27,8 +27,10 @@ pub enum Column {
 }
 
 impl Column {
-    /// Nome mostrato nell'intestazione della tabella e usato come chiave
-    /// nel file di configurazione.
+    /// Identificatore stabile della colonna, usato come chiave nel file di
+    /// configurazione e nell'id della tabella: NON tradurre (vedi
+    /// `docs/I18N.md`). L'etichetta mostrata nell'intestazione e in
+    /// `label()`, che cambia con la lingua.
     pub fn name(&self) -> &'static str {
         match self {
             Column::Ip => "Ip",
@@ -40,6 +42,23 @@ impl Column {
             Column::Vendor => "Vendor",
             Column::Banner => "Banner",
         }
+    }
+
+    /// Etichetta tradotta per l'intestazione della colonna (T7.5): chiave
+    /// `gui_col_<nome>` nella lingua in uso. A differenza di `name()`
+    /// cambia con la lingua ed e solo per il disegno.
+    pub fn label(&self) -> String {
+        let key = match self {
+            Column::Ip => "gui_col_ip",
+            Column::Status => "gui_col_status",
+            Column::Rtt => "gui_col_rtt",
+            Column::Hostname => "gui_col_hostname",
+            Column::Ports => "gui_col_ports",
+            Column::Mac => "gui_col_mac",
+            Column::Vendor => "gui_col_vendor",
+            Column::Banner => "gui_col_banner",
+        };
+        i18n::tr(key)
     }
 
     /// Converte un nome in `Column`; `None` se il nome non corrisponde a
@@ -354,24 +373,32 @@ pub fn error_count(results: &[HostResult]) -> usize {
 }
 
 /// Messaggio di riepilogo per gli host con errori di risorse (GUI); `None`
-/// se nessun host e in errore (il messaggio non viene mostrato).
+/// se nessun host e in errore (il messaggio non viene mostrato). Il testo
+/// e tradotto nella lingua in uso (T7.5, chiave `gui_error_summary`).
 pub fn error_summary_message(results: &[HostResult]) -> Option<String> {
     let count = error_count(results);
     if count == 0 {
         None
     } else {
-        Some(format!(
-            "{count} host non verificati per errori di risorse (troppi file aperti?): abbassa i thread nelle Preferenze."
+        Some(i18n::tr_args(
+            "gui_error_summary",
+            &[("count", &count.to_string())],
         ))
     }
 }
 
 /// Avviso di concorrenza ridotta per il limite di file aperti (GUI); `None`
 /// se `effective` non e inferiore a `threads` (nessun avviso necessario).
+/// Il testo e tradotto nella lingua in uso (T7.5, chiave
+/// `gui_concurrency_warning`).
 pub fn concurrency_warning(threads: usize, effective: usize) -> Option<String> {
     if effective < threads {
-        Some(format!(
-            "Concorrenza ridotta da {threads} a {effective} per il limite di file aperti."
+        Some(i18n::tr_args(
+            "gui_concurrency_warning",
+            &[
+                ("threads", &threads.to_string()),
+                ("effective", &effective.to_string()),
+            ],
         ))
     } else {
         None
@@ -1215,42 +1242,67 @@ mod tests {
         assert!(error_summary_message(&results).is_none());
     }
 
+    /// Il riepilogo degli host non verificati in italiano (T7.5): il testo
+    /// e tradotto, la lingua italiana e fissata per il solo thread di test
+    /// (`with_language`, senza toccare lo stato globale).
     #[test]
     fn error_summary_message_presente_con_errori() {
-        let results = vec![error_host("10.0.0.1")];
-        let msg = error_summary_message(&results).expect("messaggio atteso");
-        assert!(msg.contains("1 host non verificati"), "msg: {msg}");
-        assert!(
-            msg.contains("abbassa i thread nelle Preferenze"),
-            "msg: {msg}"
-        );
+        i18n::with_language("it", || {
+            let results = vec![error_host("10.0.0.1")];
+            let msg = error_summary_message(&results).expect("messaggio atteso");
+            assert!(msg.contains("1 host non verificati"), "msg: {msg}");
+            assert!(
+                msg.contains("abbassa i thread nelle Preferenze"),
+                "msg: {msg}"
+            );
+        });
     }
 
+    /// Lo stesso riepilogo in inglese (T7.5): testo diverso, segnaposto
+    /// `{count}` sostituito.
+    #[test]
+    fn error_summary_message_in_inglese() {
+        i18n::with_language("en", || {
+            let results = vec![error_host("10.0.0.1")];
+            let msg = error_summary_message(&results).expect("messaggio atteso");
+            assert_eq!(
+                msg,
+                "1 hosts unverified due to resource errors (too many open files?): lower the threads in Preferences."
+            );
+        });
+    }
+
+    /// All'arrivo di Finished il riepilogo degli host non verificati viene
+    /// impostato (testo italiano, T7.5: dentro `with_language`).
     #[test]
     fn finished_imposta_riepilogo_errori_se_status_vuoto() {
-        let mut s = AppState::new();
-        s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
-        s.apply_event(ScanEvent::Finished);
-        assert!(
-            s.status_message.contains("non verificati"),
-            "status: {}",
-            s.status_message
-        );
+        i18n::with_language("it", || {
+            let mut s = AppState::new();
+            s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
+            s.apply_event(ScanEvent::Finished);
+            assert!(
+                s.status_message.contains("non verificati"),
+                "status: {}",
+                s.status_message
+            );
+        });
     }
 
+    /// Con l'avviso di concorrenza ridotta gia presente e errori > 0,
+    /// entrambi i testi devono comparire su una sola riga (italiano, T7.5).
     #[test]
     fn finished_unisce_riepilogo_con_avviso_esistente() {
-        // Con l'avviso di concorrenza ridotta gia presente e errori > 0,
-        // entrambi i testi devono comparire su una sola riga.
-        let mut s = AppState::new();
-        s.status_message =
-            "Concorrenza ridotta da 200 a 27 per il limite di file aperti.".to_string();
-        s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
-        s.apply_event(ScanEvent::Finished);
-        assert_eq!(
-            s.status_message,
-            "Concorrenza ridotta da 200 a 27 per il limite di file aperti. | 1 host non verificati per errori di risorse (troppi file aperti?): abbassa i thread nelle Preferenze."
-        );
+        i18n::with_language("it", || {
+            let mut s = AppState::new();
+            s.status_message =
+                "Concorrenza ridotta da 200 a 27 per il limite di file aperti.".to_string();
+            s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
+            s.apply_event(ScanEvent::Finished);
+            assert_eq!(
+                s.status_message,
+                "Concorrenza ridotta da 200 a 27 per il limite di file aperti. | 1 host non verificati per errori di risorse (troppi file aperti?): abbassa i thread nelle Preferenze."
+            );
+        });
     }
 
     #[test]
@@ -1292,12 +1344,54 @@ mod tests {
         assert!(concurrency_warning(200, 200).is_none());
     }
 
+    /// L'avviso di concorrenza ridotta in italiano (T7.5): il testo e
+    /// tradotto, la lingua italiana e fissata per il solo thread di test.
     #[test]
     fn concurrency_warning_gui_messaggio_se_effective_minore() {
-        let msg = concurrency_warning(200, 27).expect("avviso atteso");
-        assert_eq!(
-            msg,
-            "Concorrenza ridotta da 200 a 27 per il limite di file aperti."
-        );
+        i18n::with_language("it", || {
+            let msg = concurrency_warning(200, 27).expect("avviso atteso");
+            assert_eq!(
+                msg,
+                "Concorrenza ridotta da 200 a 27 per il limite di file aperti."
+            );
+        });
+    }
+
+    /// Lo stesso avviso in inglese (T7.5): segnaposto `{threads}` e
+    /// `{effective}` sostituiti.
+    #[test]
+    fn concurrency_warning_gui_in_inglese() {
+        i18n::with_language("en", || {
+            let msg = concurrency_warning(200, 27).expect("avviso atteso");
+            assert_eq!(
+                msg,
+                "Concurrency reduced from 200 to 27 due to the open file limit."
+            );
+        });
+    }
+
+    /// `label()` cambia con la lingua mentre `name()` resta l'identificatore
+    /// stabile del file di configurazione (T7.5).
+    #[test]
+    fn label_cambia_con_la_lingua_name_no() {
+        for col in ALL_COLUMNS {
+            let name_it = i18n::with_language("it", || col.name().to_string());
+            let name_en = i18n::with_language("en", || col.name().to_string());
+            assert_eq!(name_it, name_en, "name() non deve cambiare: {col:?}");
+            let label_it = i18n::with_language("it", || col.label());
+            let label_en = i18n::with_language("en", || col.label());
+            assert!(!label_it.is_empty() && !label_en.is_empty());
+        }
+        // Le etichette che davvero differiscono tra le due lingue.
+        i18n::with_language("it", || {
+            assert_eq!(Column::Ip.label(), "Ip");
+            assert_eq!(Column::Status.label(), "Stato");
+            assert_eq!(Column::Ports.label(), "Porte");
+        });
+        i18n::with_language("en", || {
+            assert_eq!(Column::Ip.label(), "IP");
+            assert_eq!(Column::Status.label(), "Status");
+            assert_eq!(Column::Ports.label(), "Ports");
+        });
     }
 }

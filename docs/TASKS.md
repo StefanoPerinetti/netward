@@ -417,7 +417,7 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       runtime tradotti
 - [x] T7.4-bis CLI: `-h`/`--help`, `-V`/`--version` e titoli dell'aiuto
       (Usage, Arguments, Options) tradotti
-- [ ] T7.5 GUI, parte 1: campo `language` in `Settings`, scelta nelle Preferenze,
+- [x] T7.5 GUI, parte 1: campo `language` in `Settings`, scelta nelle Preferenze,
       menu e barra superiore
 - [ ] T7.6 GUI, parte 2: tabella, filtri, finestra di esportazione
 - [ ] T7.7 GUI, parte 3: Preferenze, messaggi di stato, avvisi
