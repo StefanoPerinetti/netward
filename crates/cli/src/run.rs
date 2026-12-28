@@ -86,7 +86,7 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
         tokio::select! {
             _ = tokio::signal::ctrl_c(), if !cancelled => {
                 cancelled = true;
-                eprintln!("Ctrl-C: cancellazione in corso...");
+                eprintln!("{}", i18n::tr("cli_ctrl_c"));
                 handle.cancel.cancel();
             }
             event = handle.events.recv() => match event {
@@ -128,9 +128,9 @@ fn check_output_path(path: &Path) -> Result<(), String> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if !parent.is_dir() {
-        return Err(format!(
-            "la cartella {} non esiste o non e una directory",
-            parent.display()
+        return Err(i18n::tr_args(
+            "cli_err_dir_not_exists",
+            &[("dir", &parent.display().to_string())],
         ));
     }
     let existed = path.exists();
@@ -140,7 +140,15 @@ fn check_output_path(path: &Path) -> Result<(), String> {
         // Esplicito: il file NON deve essere troncato dalla verifica.
         .truncate(false)
         .open(path)
-        .map_err(|e| format!("impossibile aprire {} in scrittura: {e}", path.display()))?;
+        .map_err(|e| {
+            i18n::tr_args(
+                "cli_err_open_output",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
     if !existed {
         // Il file e stato creato solo per la prova: lo si rimuove cosi
         // l'eventuale scansione successiva parte da un percorso pulito.
@@ -154,49 +162,65 @@ fn check_output_path(path: &Path) -> Result<(), String> {
 /// essere almeno 1 ms e il numero di thread almeno 1.
 fn validate_numbers(timeout_ms: u64, threads: usize) -> Result<(), String> {
     if timeout_ms < 1 {
-        return Err("il timeout deve essere almeno 1 ms".to_string());
+        return Err(i18n::tr("cli_err_timeout_min"));
     }
     if threads < 1 {
-        return Err("i thread devono essere almeno 1".to_string());
+        return Err(i18n::tr("cli_err_threads_min"));
     }
     Ok(())
 }
 
 /// Valida la finestra dei tentativi extra (--retry-timeout): 0 viene
-/// rifiutato con un messaggio in italiano, prima di avviare la scansione.
+/// rifiutato con un messaggio nella lingua in uso, prima di avviare la
+/// scansione.
 fn validate_retry_timeout(retry_timeout_ms: u64) -> Result<(), String> {
     if retry_timeout_ms < 1 {
-        return Err("il timeout dei tentativi extra deve essere almeno 1 ms".to_string());
+        return Err(i18n::tr("cli_err_retry_timeout_min"));
     }
     Ok(())
 }
 
 /// Verifica che il file della tabella ARP (--arp-file) sia presente e
 /// leggibile prima di avviare la scansione: un percorso inesistente, non
-/// leggibile o non regolare deve fallire subito, con un messaggio in
-/// italiano.
+/// leggibile o non regolare deve fallire subito, con un messaggio nella
+/// lingua in uso.
 fn check_arp_file(path: &Path) -> Result<(), String> {
     let metadata = std::fs::metadata(path).map_err(|_| {
-        format!(
-            "il file ARP {} non esiste o non e leggibile",
-            path.display()
+        i18n::tr_args(
+            "cli_err_arp_missing",
+            &[("path", &path.display().to_string())],
         )
     })?;
     if !metadata.is_file() {
-        return Err(format!("il file ARP {} non e un file", path.display()));
+        return Err(i18n::tr_args(
+            "cli_err_arp_not_file",
+            &[("path", &path.display().to_string())],
+        ));
     }
-    std::fs::File::open(path)
-        .map_err(|e| format!("impossibile leggere {}: {e}", path.display()))?;
+    std::fs::File::open(path).map_err(|e| {
+        i18n::tr_args(
+            "cli_err_read_file",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &e.to_string()),
+            ],
+        )
+    })?;
     Ok(())
 }
 
 /// Interpreta le porte di rilevamento TCP (--probe-ports): stesso formato di
-/// --ports, ma una lista vuota viene rifiutata con un messaggio in italiano.
+/// --ports, ma una lista vuota viene rifiutata con un messaggio nella lingua
+/// in uso.
 fn parse_probe_ports(spec: &str) -> anyhow::Result<Vec<u16>> {
-    let ports =
-        parse_ports(spec).map_err(|e| anyhow::anyhow!("porte di rilevamento non valide: {e}"))?;
+    let ports = parse_ports(spec).map_err(|e| {
+        anyhow::anyhow!(i18n::tr_args(
+            "cli_err_probe_ports_invalid",
+            &[("error", &e.to_string())]
+        ))
+    })?;
     if ports.is_empty() {
-        bail!("le porte di rilevamento non possono essere vuote");
+        bail!("{}", i18n::tr("cli_err_probe_ports_empty"));
     }
     Ok(ports)
 }
@@ -209,8 +233,13 @@ fn build_progress(total: usize, quiet: bool) -> ProgressBar {
         ProgressDrawTarget::stderr()
     };
     let progress = ProgressBar::with_draw_target(Some(total as u64), target);
-    let style = ProgressStyle::default_bar()
-        .template("{spinner:.green} [{bar:.cyan/blue}] {pos}/{len} host ({elapsed_precise})");
+    // Il template resta in codice; solo la parola "host" viene dalla lingua
+    // in uso (T7.4). Le graffe di indicatif sono raddoppiate per format!.
+    let unit = i18n::tr("cli_progress_unit");
+    let template = format!(
+        "{{spinner:.green}} [{{bar:.cyan/blue}}] {{pos}}/{{len}} {unit} ({{elapsed_precise}})"
+    );
+    let style = ProgressStyle::default_bar().template(&template);
     if let Ok(style) = style {
         progress.set_style(style);
     }
@@ -224,7 +253,7 @@ fn build_progress(total: usize, quiet: bool) -> ProgressBar {
 /// non contiene alcun indirizzo.
 fn resolve_targets(args: &Args) -> anyhow::Result<Vec<IpAddr>> {
     if args.target.is_none() && args.file.is_none() {
-        bail!("specificare un target o --file");
+        bail!("{}", i18n::tr("cli_err_need_target"));
     }
     let mut input = String::new();
     if let Some(target) = &args.target {
@@ -232,8 +261,15 @@ fn resolve_targets(args: &Args) -> anyhow::Result<Vec<IpAddr>> {
         input.push('\n');
     }
     if let Some(path) = &args.file {
-        let content = std::fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("impossibile leggere {}: {e}", path.display()))?;
+        let content = std::fs::read_to_string(path).map_err(|e| {
+            anyhow::anyhow!(i18n::tr_args(
+                "cli_err_read_file",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("error", &e.to_string())
+                ],
+            ))
+        })?;
         input.push_str(&content);
         input.push('\n');
     }
@@ -241,7 +277,7 @@ fn resolve_targets(args: &Args) -> anyhow::Result<Vec<IpAddr>> {
     // (T7.3) prima di diventare anyhow::Error.
     let targets = parse_targets(&input).map_err(|e| anyhow::anyhow!(i18n::describe_error(&e)))?;
     if targets.is_empty() {
-        bail!("specificare un target o --file");
+        bail!("{}", i18n::tr("cli_err_need_target"));
     }
     Ok(targets)
 }
@@ -275,6 +311,7 @@ mod tests {
             format: None,
             show_dead: false,
             quiet: false,
+            lang: None,
         }
     }
 
@@ -314,12 +351,14 @@ mod tests {
 
     #[test]
     fn nessun_target_ne_file_errore() {
-        let args = args_with(None, None);
-        let err = resolve_targets(&args).expect_err("deve fallire");
-        assert!(
-            err.to_string().contains("specificare un target o --file"),
-            "messaggio: {err}"
-        );
+        i18n::with_language("it", || {
+            let args = args_with(None, None);
+            let err = resolve_targets(&args).expect_err("deve fallire");
+            assert!(
+                err.to_string().contains("specificare un target o --file"),
+                "messaggio: {err}"
+            );
+        });
     }
 
     #[test]
@@ -333,13 +372,15 @@ mod tests {
 
     #[test]
     fn file_senza_target_validi_errore() {
-        let file = temp_file_with("# solo commenti\n\n");
-        let args = args_with(None, Some(file.path()));
-        let err = resolve_targets(&args).expect_err("deve fallire");
-        assert!(
-            err.to_string().contains("specificare un target o --file"),
-            "messaggio: {err}"
-        );
+        i18n::with_language("it", || {
+            let file = temp_file_with("# solo commenti\n\n");
+            let args = args_with(None, Some(file.path()));
+            let err = resolve_targets(&args).expect_err("deve fallire");
+            assert!(
+                err.to_string().contains("specificare un target o --file"),
+                "messaggio: {err}"
+            );
+        });
     }
 
     /// Args completa per la scansione di un singolo host in modalita quiet.
@@ -360,6 +401,7 @@ mod tests {
             format: None,
             show_dead: false,
             quiet: true,
+            lang: None,
         }
     }
 
@@ -409,13 +451,16 @@ mod tests {
         );
     }
 
-    /// Cartella superiore inesistente: errore con messaggio in italiano.
+    /// Cartella superiore inesistente: errore con messaggio nella lingua in
+    /// uso (qui italiano).
     #[test]
     fn check_output_path_cartella_inesistente_errore() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("manca").join("out.csv");
-        let err = check_output_path(&path).expect_err("deve fallire");
-        assert!(err.contains("non esiste"), "messaggio: {err}");
+        i18n::with_language("it", || {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("manca").join("out.csv");
+            let err = check_output_path(&path).expect_err("deve fallire");
+            assert!(err.contains("non esiste"), "messaggio: {err}");
+        });
     }
 
     /// Un percorso che e una directory non puo essere usato come file.
@@ -457,18 +502,32 @@ mod tests {
         assert!(validate_numbers(1000, 200).is_ok());
     }
 
-    /// Timeout pari a 0: errore con il messaggio previsto.
+    /// Timeout pari a 0: errore con il messaggio previsto, in italiano e in
+    /// inglese.
     #[test]
     fn validate_numbers_timeout_zero_errore() {
-        let err = validate_numbers(0, 10).expect_err("deve fallire");
-        assert_eq!(err, "il timeout deve essere almeno 1 ms");
+        i18n::with_language("it", || {
+            let err = validate_numbers(0, 10).expect_err("deve fallire");
+            assert_eq!(err, "il timeout deve essere almeno 1 ms");
+        });
+        i18n::with_language("en", || {
+            let err = validate_numbers(0, 10).expect_err("deve fallire");
+            assert_eq!(err, "timeout must be at least 1 ms");
+        });
     }
 
-    /// Thread pari a 0: errore con il messaggio previsto.
+    /// Thread pari a 0: errore con il messaggio previsto, in italiano e in
+    /// inglese.
     #[test]
     fn validate_numbers_threads_zero_errore() {
-        let err = validate_numbers(1000, 0).expect_err("deve fallire");
-        assert_eq!(err, "i thread devono essere almeno 1");
+        i18n::with_language("it", || {
+            let err = validate_numbers(1000, 0).expect_err("deve fallire");
+            assert_eq!(err, "i thread devono essere almeno 1");
+        });
+        i18n::with_language("en", || {
+            let err = validate_numbers(1000, 0).expect_err("deve fallire");
+            assert_eq!(err, "threads must be at least 1");
+        });
     }
 
     /// Finestra dei tentativi extra valida: nessun errore.
@@ -478,14 +537,21 @@ mod tests {
         assert!(validate_retry_timeout(3000).is_ok());
     }
 
-    /// Finestra dei tentativi extra pari a 0: errore con il messaggio previsto.
+    /// Finestra dei tentativi extra pari a 0: errore con il messaggio
+    /// previsto, in italiano e in inglese.
     #[test]
     fn validate_retry_timeout_zero_errore() {
-        let err = validate_retry_timeout(0).expect_err("deve fallire");
-        assert_eq!(
-            err,
-            "il timeout dei tentativi extra deve essere almeno 1 ms"
-        );
+        i18n::with_language("it", || {
+            let err = validate_retry_timeout(0).expect_err("deve fallire");
+            assert_eq!(
+                err,
+                "il timeout dei tentativi extra deve essere almeno 1 ms"
+            );
+        });
+        i18n::with_language("en", || {
+            let err = validate_retry_timeout(0).expect_err("deve fallire");
+            assert_eq!(err, "retry timeout must be at least 1 ms");
+        });
     }
 
     /// Porte di rilevamento valide: interpretate come --ports.
@@ -498,24 +564,29 @@ mod tests {
         );
     }
 
-    /// Lista vuota: errore con messaggio in italiano.
+    /// Lista vuota: errore con messaggio nella lingua in uso (qui italiana).
     #[test]
     fn parse_probe_ports_vuota_errore() {
-        let err = parse_probe_ports("").expect_err("deve fallire");
-        assert!(
-            err.to_string().contains("porte di rilevamento"),
-            "messaggio: {err}"
-        );
+        i18n::with_language("it", || {
+            let err = parse_probe_ports("").expect_err("deve fallire");
+            assert!(
+                err.to_string().contains("porte di rilevamento"),
+                "messaggio: {err}"
+            );
+        });
     }
 
-    /// Testo non numerico: errore con messaggio in italiano.
+    /// Testo non numerico: errore con messaggio nella lingua in uso (qui
+    /// italiana).
     #[test]
     fn parse_probe_ports_non_numerico_errore() {
-        let err = parse_probe_ports("abc").expect_err("deve fallire");
-        assert!(
-            err.to_string().contains("porte di rilevamento"),
-            "messaggio: {err}"
-        );
+        i18n::with_language("it", || {
+            let err = parse_probe_ports("abc").expect_err("deve fallire");
+            assert!(
+                err.to_string().contains("porte di rilevamento"),
+                "messaggio: {err}"
+            );
+        });
     }
 
     /// File ARP presente e leggibile: nessun errore.
@@ -525,28 +596,47 @@ mod tests {
         assert!(check_arp_file(file.path()).is_ok());
     }
 
-    /// File ARP inesistente: errore con messaggio in italiano.
+    /// File ARP inesistente: errore con messaggio nella lingua in uso (qui
+    /// italiana).
     #[test]
     fn check_arp_file_inesistente_errore() {
-        let err = check_arp_file(Path::new("/tmp/definitely-missing-netward-arp-file"))
-            .expect_err("deve fallire");
-        assert!(err.contains("non esiste"), "messaggio: {err}");
+        i18n::with_language("it", || {
+            let err = check_arp_file(Path::new("/tmp/definitely-missing-netward-arp-file"))
+                .expect_err("deve fallire");
+            assert!(err.contains("non esiste"), "messaggio: {err}");
+        });
     }
 
-    /// Percorso che e una directory: errore con messaggio in italiano.
+    /// Percorso che e una directory: errore con messaggio nella lingua in
+    /// uso (qui italiana).
     #[test]
     fn check_arp_file_directory_errore() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let err = check_arp_file(dir.path()).expect_err("deve fallire");
-        assert!(err.contains("non e un file"), "messaggio: {err}");
+        i18n::with_language("it", || {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let err = check_arp_file(dir.path()).expect_err("deve fallire");
+            assert!(err.contains("non e un file"), "messaggio: {err}");
+        });
     }
 
-    /// --arp-file inesistente: errore in italiano prima della scansione.
+    /// --arp-file inesistente: errore nella lingua in uso (qui italiana)
+    /// prima della scansione. La scansione gira in un thread dedicato:
+    /// `with_language` e sincrono e non puo avvolgere un `.await`.
     #[tokio::test]
     async fn arp_file_inesistente_errore_prima_della_scansione() {
         let mut args = args_for("127.0.0.1");
         args.arp_file = Some(Path::new("/tmp/definitely-missing-netward-arp-file").to_path_buf());
-        let err = run(args).await.expect_err("deve fallire");
+        let result = std::thread::spawn(move || {
+            i18n::with_language("it", || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("runtime");
+                runtime.block_on(run(args))
+            })
+        })
+        .join()
+        .expect("thread");
+        let err = result.expect_err("deve fallire");
         assert!(err.to_string().contains("non esiste"), "messaggio: {err}");
     }
 }

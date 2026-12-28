@@ -413,7 +413,7 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       usano piu `set_language` per cambiare lingua
 - [x] T7.3 Errori: `Display` in inglese per `CoreError` e derivati, `i18n::describe_error`
       con chiavi `err_*`
-- [ ] T7.4 CLI: `--lang`, `NETWARD_LANG`, messaggi, intestazioni e aiuto composto a
+- [x] T7.4 CLI: `--lang`, `NETWARD_LANG`, messaggi, intestazioni e aiuto composto a
       runtime tradotti
 - [ ] T7.5 GUI, parte 1: campo `language` in `Settings`, scelta nelle Preferenze,
       menu e barra superiore

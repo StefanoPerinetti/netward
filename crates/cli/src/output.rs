@@ -9,17 +9,24 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-/// Intestazioni delle colonne della tabella dei risultati.
-const HEADERS: [&str; 8] = [
-    "IP",
-    "Stato",
-    "RTT (ms)",
-    "Hostname",
-    "Porte aperte",
-    "MAC",
-    "Vendor",
-    "Banner",
-];
+/// Intestazioni delle colonne della tabella dei risultati, nella lingua in
+/// uso (T7.4): le chiavi `cli_col_*` non si traducono nei file esportati,
+/// solo a video.
+fn headers() -> Vec<String> {
+    [
+        "cli_col_ip",
+        "cli_col_status",
+        "cli_col_rtt",
+        "cli_col_hostname",
+        "cli_col_ports",
+        "cli_col_mac",
+        "cli_col_vendor",
+        "cli_col_banner",
+    ]
+    .iter()
+    .map(|&key| i18n::tr(key))
+    .collect()
+}
 
 /// Valore mostrato nelle celle quando il dato non e disponibile.
 const EMPTY: &str = "-";
@@ -45,14 +52,14 @@ pub fn format_rows(results: &[HostResult], show_dead: bool) -> Vec<Vec<String>> 
 
 /// Una riga per host: IP, Stato, RTT (ms), Hostname, Porte aperte, MAC,
 /// Vendor, Banner. Lo stato e "vivo", "morto" oppure "errore" (ping in
-/// errore di risorse).
+/// errore di risorse), nella lingua in uso (T7.4).
 fn row_for(result: &HostResult) -> Vec<String> {
     let stato = if result.is_alive() {
-        "vivo"
+        i18n::tr("cli_status_alive")
     } else if ping_error(result) {
-        "errore"
+        i18n::tr("cli_status_error")
     } else {
-        "morto"
+        i18n::tr("cli_status_dead")
     };
     vec![
         result.ip.to_string(),
@@ -153,10 +160,7 @@ pub fn is_broken_pipe(e: &std::io::Error) -> bool {
 /// stata chiusa (BrokenPipe): in quel caso il chiamante deve uscire con
 /// codice 0 senza messaggi ne panic.
 pub fn print_table(results: &[HostResult], show_dead: bool) -> bool {
-    let (headers, rows) = drop_empty_optional_columns(
-        HEADERS.iter().map(|&header| header.to_string()).collect(),
-        format_rows(results, show_dead),
-    );
+    let (headers, rows) = drop_empty_optional_columns(headers(), format_rows(results, show_dead));
     let mut table = Table::new();
     table.set_header(headers);
     for row in rows {
@@ -169,7 +173,10 @@ pub fn print_table(results: &[HostResult], show_dead: bool) -> bool {
         Err(e) => {
             // Altro errore di scrittura: lo si riporta su stderr e la
             // scansione continua normalmente.
-            eprintln!("errore scrivendo su stdout: {e}");
+            eprintln!(
+                "{}",
+                i18n::tr_args("cli_err_stdout", &[("error", &e.to_string())])
+            );
             true
         }
     }
@@ -210,19 +217,31 @@ pub fn drop_empty_optional_columns(
     (headers, rows)
 }
 
-/// Stampa su stderr il riepilogo finale: "N host vivi su M scansionati in X.Xs".
-/// Se almeno un host ha un valore in errore, la segue la riga di riepilogo
-/// degli host non verificati (vedi `error_summary_line`).
+/// Stampa su stderr il riepilogo finale (vedi `summary_line`). Se almeno un
+/// host ha un valore in errore, la segue la riga di riepilogo degli host non
+/// verificati (vedi `error_summary_line`).
 pub fn print_summary(results: &[HostResult], elapsed: Duration) {
-    let alive = results.iter().filter(|result| result.is_alive()).count();
-    let total = results.len();
-    eprintln!(
-        "{alive} host vivi su {total} scansionati in {:.1}s",
-        elapsed.as_secs_f64()
-    );
+    eprintln!("{}", summary_line(results, elapsed));
     if let Some(line) = error_summary_line(results) {
         eprintln!("{line}");
     }
+}
+
+/// Riga di riepilogo finale nella lingua in uso (T7.4): in italiano
+/// "{alive} host vivi su {total} scansionati in {seconds}s", in inglese
+/// "Alive hosts: {alive} of {total} scanned in {seconds}s". E una funzione
+/// pura: non dipende da I/O, cosi si testa in entrambe le lingue.
+pub fn summary_line(results: &[HostResult], elapsed: Duration) -> String {
+    let alive = results.iter().filter(|result| result.is_alive()).count();
+    let total = results.len();
+    i18n::tr_args(
+        "cli_summary_alive",
+        &[
+            ("alive", &alive.to_string()),
+            ("total", &total.to_string()),
+            ("seconds", &format!("{:.1}", elapsed.as_secs_f64())),
+        ],
+    )
 }
 
 /// Conta gli host in cui almeno un valore e `FetchValue::Error`. E una
@@ -246,8 +265,9 @@ pub fn error_summary_line(results: &[HostResult]) -> Option<String> {
     if count == 0 {
         None
     } else {
-        Some(format!(
-            "{count} host non verificati per errori di risorse (troppi file aperti?): abbassa --threads o alza ulimit -n."
+        Some(i18n::tr_args(
+            "cli_summary_unverified",
+            &[("count", &count.to_string())],
         ))
     }
 }
@@ -256,8 +276,13 @@ pub fn error_summary_line(results: &[HostResult]) -> Option<String> {
 /// `effective` non e inferiore a `threads` (nessun avviso necessario).
 pub fn concurrency_warning(threads: usize, effective: usize, limit: u64) -> Option<String> {
     if effective < threads {
-        Some(format!(
-            "Concorrenza ridotta da {threads} a {effective} per il limite di file aperti ({limit}): usa ulimit -n."
+        Some(i18n::tr_args(
+            "cli_warning_concurrency",
+            &[
+                ("threads", &threads.to_string()),
+                ("effective", &effective.to_string()),
+                ("limit", &limit.to_string()),
+            ],
         ))
     } else {
         None
@@ -287,24 +312,42 @@ pub fn detect_format(path: &Path, format: Option<OutFormat>) -> anyhow::Result<E
         "json" => Ok(ExportFormat::Json),
         "txt" => Ok(ExportFormat::Txt),
         _ => anyhow::bail!(
-            "estensione sconosciuta per {}: usare --format (csv, json, txt)",
-            path.display()
+            "{}",
+            i18n::tr_args(
+                "cli_err_unknown_ext",
+                &[("path", &path.display().to_string())]
+            )
         ),
     }
 }
 
 /// Crea il file di output e ci scrive i risultati nel formato indicato
 /// tramite netward_core::export::export; al termine stampa su stderr
-/// "Salvato: <percorso>".
+/// "Salvato: <percorso>" (chiave `cli_saved`, T7.4).
 pub fn save_results(
     results: &[HostResult],
     format: ExportFormat,
     path: &Path,
 ) -> anyhow::Result<()> {
-    let mut file = std::fs::File::create(path)
-        .map_err(|e| anyhow::anyhow!("impossibile creare {}: {e}", path.display()))?;
-    export(results, format, &mut file).map_err(|e| anyhow::anyhow!("export non riuscito: {e}"))?;
-    eprintln!("Salvato: {}", path.display());
+    let mut file = std::fs::File::create(path).map_err(|e| {
+        anyhow::anyhow!(i18n::tr_args(
+            "cli_err_create_file",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &e.to_string())
+            ],
+        ))
+    })?;
+    export(results, format, &mut file).map_err(|e| {
+        anyhow::anyhow!(i18n::tr_args(
+            "cli_err_export",
+            &[("error", &e.to_string())]
+        ))
+    })?;
+    eprintln!(
+        "{}",
+        i18n::tr_args("cli_saved", &[("path", &path.display().to_string())])
+    );
     Ok(())
 }
 
@@ -326,31 +369,33 @@ mod tests {
 
     #[test]
     fn host_vivo_con_hostname_e_porte() {
-        let results = vec![result(
-            [10, 0, 0, 1],
-            vec![
-                ("ping", FetchValue::Alive { rtt_ms: 12 }),
-                (
-                    "hostname",
-                    FetchValue::Hostname(Some("host.local".to_string())),
-                ),
-                ("ports", FetchValue::OpenPorts(vec![22, 80])),
-            ],
-        )];
-        let rows = format_rows(&results, false);
-        assert_eq!(
-            rows,
-            vec![vec![
-                "10.0.0.1".to_string(),
-                "vivo".to_string(),
-                "12".to_string(),
-                "host.local".to_string(),
-                "22,80".to_string(),
-                "-".to_string(),
-                "-".to_string(),
-                "-".to_string(),
-            ]]
-        );
+        i18n::with_language("it", || {
+            let results = vec![result(
+                [10, 0, 0, 1],
+                vec![
+                    ("ping", FetchValue::Alive { rtt_ms: 12 }),
+                    (
+                        "hostname",
+                        FetchValue::Hostname(Some("host.local".to_string())),
+                    ),
+                    ("ports", FetchValue::OpenPorts(vec![22, 80])),
+                ],
+            )];
+            let rows = format_rows(&results, false);
+            assert_eq!(
+                rows,
+                vec![vec![
+                    "10.0.0.1".to_string(),
+                    "vivo".to_string(),
+                    "12".to_string(),
+                    "host.local".to_string(),
+                    "22,80".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                ]]
+            );
+        });
     }
 
     #[test]
@@ -361,21 +406,23 @@ mod tests {
 
     #[test]
     fn host_morto_incluso_con_show_dead() {
-        let results = vec![result([10, 0, 0, 2], vec![("ping", FetchValue::Dead)])];
-        let rows = format_rows(&results, true);
-        assert_eq!(
-            rows,
-            vec![vec![
-                "10.0.0.2".to_string(),
-                "morto".to_string(),
-                "-".to_string(),
-                "-".to_string(),
-                "-".to_string(),
-                "-".to_string(),
-                "-".to_string(),
-                "-".to_string(),
-            ]]
-        );
+        i18n::with_language("it", || {
+            let results = vec![result([10, 0, 0, 2], vec![("ping", FetchValue::Dead)])];
+            let rows = format_rows(&results, true);
+            assert_eq!(
+                rows,
+                vec![vec![
+                    "10.0.0.2".to_string(),
+                    "morto".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                    "-".to_string(),
+                ]]
+            );
+        });
     }
 
     #[test]
@@ -455,39 +502,133 @@ mod tests {
         assert_eq!(rows[0][7].chars().count(), BANNER_MAX + 3);
     }
 
-    /// Intestazioni della tabella come stringhe possedute.
+    /// Intestazioni della tabella come stringhe possedute, nella lingua in
+    /// uso (chiama `headers()`).
     fn headers_owned() -> Vec<String> {
-        HEADERS.iter().map(|&header| header.to_string()).collect()
+        headers()
+    }
+
+    /// Gli stati della tabella in italiano e in inglese (T7.4): un test per
+    /// lingua su vivo/morto/errore.
+    #[test]
+    fn stati_tabella_in_italiano_e_in_inglese() {
+        let results = vec![
+            result(
+                [10, 0, 0, 1],
+                vec![("ping", FetchValue::Alive { rtt_ms: 1 })],
+            ),
+            result([10, 0, 0, 2], vec![("ping", FetchValue::Dead)]),
+            result(
+                [10, 0, 0, 3],
+                vec![("ping", FetchValue::Error("boom".to_string()))],
+            ),
+        ];
+        i18n::with_language("it", || {
+            let rows = format_rows(&results, true);
+            assert_eq!(rows[0][1], "vivo");
+            assert_eq!(rows[1][1], "morto");
+            assert_eq!(rows[2][1], "errore");
+        });
+        i18n::with_language("en", || {
+            let rows = format_rows(&results, true);
+            assert_eq!(rows[0][1], "alive");
+            assert_eq!(rows[1][1], "dead");
+            assert_eq!(rows[2][1], "error");
+        });
+    }
+
+    /// Le intestazioni della tabella in italiano e in inglese (T7.4).
+    #[test]
+    fn intestazioni_tabella_in_italiano_e_in_inglese() {
+        i18n::with_language("it", || {
+            assert_eq!(
+                headers(),
+                vec![
+                    "IP",
+                    "Stato",
+                    "RTT (ms)",
+                    "Hostname",
+                    "Porte aperte",
+                    "MAC",
+                    "Vendor",
+                    "Banner",
+                ]
+            );
+        });
+        i18n::with_language("en", || {
+            assert_eq!(
+                headers(),
+                vec![
+                    "IP",
+                    "Status",
+                    "RTT (ms)",
+                    "Hostname",
+                    "Open ports",
+                    "MAC",
+                    "Vendor",
+                    "Banner",
+                ]
+            );
+        });
+    }
+
+    /// Il riepilogo finale in italiano e in inglese (T7.4).
+    #[test]
+    fn riepilogo_in_italiano_e_in_inglese() {
+        let results = vec![
+            result(
+                [10, 0, 0, 1],
+                vec![("ping", FetchValue::Alive { rtt_ms: 1 })],
+            ),
+            result([10, 0, 0, 2], vec![("ping", FetchValue::Dead)]),
+        ];
+        let elapsed = Duration::from_millis(1500);
+        i18n::with_language("it", || {
+            assert_eq!(
+                summary_line(&results, elapsed),
+                "1 host vivi su 2 scansionati in 1.5s"
+            );
+        });
+        i18n::with_language("en", || {
+            assert_eq!(
+                summary_line(&results, elapsed),
+                "Alive hosts: 1 of 2 scanned in 1.5s"
+            );
+        });
     }
 
     #[test]
     fn drop_colonne_opzionali_tutte_vuote_torna_a_cinque() {
-        let rows = vec![vec![EMPTY.to_string(); 8], vec![EMPTY.to_string(); 8]];
-        let (headers, rows) = drop_empty_optional_columns(headers_owned(), rows);
-        assert_eq!(headers.len(), 5);
-        assert_eq!(headers[4], "Porte aperte");
-        assert_eq!(rows.len(), 2);
-        assert!(rows.iter().all(|row| row.len() == 5));
+        i18n::with_language("it", || {
+            let rows = vec![vec![EMPTY.to_string(); 8], vec![EMPTY.to_string(); 8]];
+            let (headers, rows) = drop_empty_optional_columns(headers_owned(), rows);
+            assert_eq!(headers.len(), 5);
+            assert_eq!(headers[4], "Porte aperte");
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(|row| row.len() == 5));
+        });
     }
 
     #[test]
     fn drop_colonne_opzionali_solo_banner_piena() {
-        let mut row = vec![EMPTY.to_string(); 8];
-        row[7] = "80: nginx".to_string();
-        let (headers, rows) = drop_empty_optional_columns(headers_owned(), vec![row]);
-        assert_eq!(
-            headers,
-            vec![
-                "IP".to_string(),
-                "Stato".to_string(),
-                "RTT (ms)".to_string(),
-                "Hostname".to_string(),
-                "Porte aperte".to_string(),
-                "Banner".to_string(),
-            ]
-        );
-        assert_eq!(rows[0].len(), 6);
-        assert_eq!(rows[0][5], "80: nginx");
+        i18n::with_language("it", || {
+            let mut row = vec![EMPTY.to_string(); 8];
+            row[7] = "80: nginx".to_string();
+            let (headers, rows) = drop_empty_optional_columns(headers_owned(), vec![row]);
+            assert_eq!(
+                headers,
+                vec![
+                    "IP".to_string(),
+                    "Stato".to_string(),
+                    "RTT (ms)".to_string(),
+                    "Hostname".to_string(),
+                    "Porte aperte".to_string(),
+                    "Banner".to_string(),
+                ]
+            );
+            assert_eq!(rows[0].len(), 6);
+            assert_eq!(rows[0][5], "80: nginx");
+        });
     }
 
     #[test]
@@ -499,12 +640,14 @@ mod tests {
 
     #[test]
     fn drop_colonne_opzionali_mantiene_colonna_con_dati() {
-        let mut row = vec![EMPTY.to_string(); 8];
-        row[5] = "aa:bb:cc:dd:ee:ff".to_string();
-        let (headers, rows) = drop_empty_optional_columns(headers_owned(), vec![row]);
-        assert_eq!(headers.len(), 6);
-        assert_eq!(headers[5], "MAC");
-        assert_eq!(rows[0][5], "aa:bb:cc:dd:ee:ff");
+        i18n::with_language("it", || {
+            let mut row = vec![EMPTY.to_string(); 8];
+            row[5] = "aa:bb:cc:dd:ee:ff".to_string();
+            let (headers, rows) = drop_empty_optional_columns(headers_owned(), vec![row]);
+            assert_eq!(headers.len(), 6);
+            assert_eq!(headers[5], "MAC");
+            assert_eq!(rows[0][5], "aa:bb:cc:dd:ee:ff");
+        });
     }
 
     #[test]
@@ -582,13 +725,15 @@ mod tests {
 
     #[test]
     fn save_results_su_percorso_non_valido_errore() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        // Una directory al posto del file: la creazione fallisce.
-        let err = save_results(&[], ExportFormat::Csv, dir.path()).expect_err("deve fallire");
-        assert!(
-            err.to_string().contains("impossibile creare"),
-            "messaggio: {err}"
-        );
+        i18n::with_language("it", || {
+            let dir = tempfile::tempdir().expect("tempdir");
+            // Una directory al posto del file: la creazione fallisce.
+            let err = save_results(&[], ExportFormat::Csv, dir.path()).expect_err("deve fallire");
+            assert!(
+                err.to_string().contains("impossibile creare"),
+                "messaggio: {err}"
+            );
+        });
     }
 
     #[test]
@@ -625,16 +770,18 @@ mod tests {
 
     #[test]
     fn host_con_ping_error_mostra_stato_errore() {
-        let results = vec![result(
-            [10, 0, 0, 1],
-            vec![("ping", FetchValue::Error("boom".to_string()))],
-        )];
-        // Nascosto di default, come i morti.
-        assert!(format_rows(&results, false).is_empty());
-        // Visibile con show_dead, stato "errore".
-        let rows = format_rows(&results, true);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0][1], "errore");
+        i18n::with_language("it", || {
+            let results = vec![result(
+                [10, 0, 0, 1],
+                vec![("ping", FetchValue::Error("boom".to_string()))],
+            )];
+            // Nascosto di default, come i morti.
+            assert!(format_rows(&results, false).is_empty());
+            // Visibile con show_dead, stato "errore".
+            let rows = format_rows(&results, true);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0][1], "errore");
+        });
     }
 
     #[test]
@@ -648,13 +795,15 @@ mod tests {
 
     #[test]
     fn error_summary_line_presente_con_errori() {
-        let results = vec![result(
-            [10, 0, 0, 1],
-            vec![("ping", FetchValue::Error("boom".to_string()))],
-        )];
-        let line = error_summary_line(&results).expect("riepilogo atteso");
-        assert!(line.contains("1 host non verificati"), "riga: {line}");
-        assert!(line.contains("ulimit -n"), "riga: {line}");
+        i18n::with_language("it", || {
+            let results = vec![result(
+                [10, 0, 0, 1],
+                vec![("ping", FetchValue::Error("boom".to_string()))],
+            )];
+            let line = error_summary_line(&results).expect("riepilogo atteso");
+            assert!(line.contains("1 host non verificati"), "riga: {line}");
+            assert!(line.contains("ulimit -n"), "riga: {line}");
+        });
     }
 
     #[test]
@@ -666,10 +815,19 @@ mod tests {
 
     #[test]
     fn concurrency_warning_messaggio_se_effective_minore() {
-        let msg = concurrency_warning(200, 27, 256).expect("avviso atteso");
-        assert_eq!(
-            msg,
-            "Concorrenza ridotta da 200 a 27 per il limite di file aperti (256): usa ulimit -n."
-        );
+        i18n::with_language("it", || {
+            let msg = concurrency_warning(200, 27, 256).expect("avviso atteso");
+            assert_eq!(
+                msg,
+                "Concorrenza ridotta da 200 a 27 per il limite di file aperti (256): usa ulimit -n."
+            );
+        });
+        i18n::with_language("en", || {
+            let msg = concurrency_warning(200, 27, 256).expect("avviso atteso");
+            assert_eq!(
+                msg,
+                "Concurrency reduced from 200 to 27 due to the open file limit (256): use ulimit -n."
+            );
+        });
     }
 }

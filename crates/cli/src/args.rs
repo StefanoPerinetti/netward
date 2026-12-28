@@ -50,6 +50,7 @@ pub struct Args {
     /// File di output (formato dedotto dall'estensione, o da --format).
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+    /// Formato di export (csv, json, txt).
     #[arg(long, value_enum)]
     pub format: Option<OutFormat>,
     /// Mostra anche gli host morti.
@@ -58,4 +59,9 @@ pub struct Args {
     /// Nessuna barra di avanzamento.
     #[arg(short, long)]
     pub quiet: bool,
+    /// Lingua dei messaggi (per esempio: it, en). `overrides_with` su se
+    /// stesso: con occorrenze ripetute vale l'ultima (T7.4), come nella
+    /// ricerca manuale di `--lang` in main.rs.
+    #[arg(long, value_name = "CODE", overrides_with = "lang")]
+    pub lang: Option<String>,
 }

@@ -2,6 +2,10 @@
 //!
 //! Tutti i test usano solo 127.0.0.1 e porte effimere: nessuna
 //! dipendenza dalla rete esterna ne da porte fisse.
+//!
+//! I test che controllano testo di stdout/stderr fissano `NETWARD_LANG=en`
+//! (T7.4): cosi non dipendono dalla lingua del sistema. La lingua italiana
+//! e verificata dai test dedicati su `--lang` e `NETWARD_LANG=it`.
 
 use assert_cmd::Command;
 use predicates::prelude::predicate;
@@ -25,6 +29,7 @@ fn scansione_localhost_rileva_ip_e_porta_aperta() {
     let port_str = port.to_string();
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args(["127.0.0.1", "-p", port_str.as_str(), "-t", "500", "--quiet"])
         .assert()
         .success()
@@ -43,6 +48,7 @@ fn export_csv_contiene_intestazione_e_riga_di_localhost() {
     let out_str = out.to_str().expect("percorso valido");
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-p",
@@ -78,6 +84,7 @@ fn export_json_contiene_array_e_localhost() {
     let out_str = out.to_str().expect("percorso valido");
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-p",
@@ -99,15 +106,16 @@ fn export_json_contiene_array_e_localhost() {
 }
 
 /// Target non valido (999.1.1.1): exit code diverso da 0 e stderr
-/// contiene "errore".
+/// contiene il prefisso "error" (T7.4, lingua inglese forzata).
 #[test]
 fn target_non_valido_errore_su_stderr() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args(["999.1.1.1", "-t", "500", "--quiet"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("errore"));
+        .stderr(predicate::str::contains("error"));
 }
 
 /// Nessun target ne --file: exit code diverso da 0.
@@ -115,6 +123,7 @@ fn target_non_valido_errore_su_stderr() {
 fn nessun_target_ne_file_errore() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .assert()
         .failure();
 }
@@ -124,15 +133,15 @@ fn nessun_target_ne_file_errore() {
 fn help_contiene_il_nome_del_binario() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .arg("--help")
         .assert()
         .success()
         .stdout(predicate::str::contains("netward"));
 }
 
-/// Percorso di output in una cartella inesistente: errore su una riga in
-/// italiano, exit code 1 e nessuna tabella su stdout, prima di qualunque
-/// scansione.
+/// Percorso di output in una cartella inesistente: errore su una riga,
+/// exit code 1 e nessuna tabella su stdout, prima di qualunque scansione.
 #[test]
 fn output_in_cartella_inesistente_errore_prima_della_scansione() {
     let dir = tempdir().expect("tempdir");
@@ -140,10 +149,11 @@ fn output_in_cartella_inesistente_errore_prima_della_scansione() {
     let out_str = out.to_str().expect("percorso valido");
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args(["127.0.0.1", "-p", "22", "-o", out_str, "--quiet"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("errore"))
+        .stderr(predicate::str::contains("error"))
         .stdout(predicate::str::is_empty());
 }
 
@@ -152,12 +162,11 @@ fn output_in_cartella_inesistente_errore_prima_della_scansione() {
 fn timeout_zero_errore_prima_della_scansione() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args(["127.0.0.1", "-t", "0", "--quiet"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains(
-            "il timeout deve essere almeno 1 ms",
-        ));
+        .stderr(predicate::str::contains("timeout must be at least 1 ms"));
 }
 
 /// --no-tcp-probe: la scansione completa e l'host compare nella tabella
@@ -166,6 +175,7 @@ fn timeout_zero_errore_prima_della_scansione() {
 fn no_tcp_probe_scansione_completa() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-p",
@@ -182,11 +192,12 @@ fn no_tcp_probe_scansione_completa() {
 }
 
 /// --probe-ports con lista vuota: argomento non valido, errore su stderr
-/// con messaggio in italiano e exit code 1, prima di qualunque scansione.
+/// e exit code 1, prima di qualunque scansione.
 #[test]
 fn probe_ports_vuota_errore() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-p",
@@ -199,7 +210,7 @@ fn probe_ports_vuota_errore() {
         ])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("porte di rilevamento"))
+        .stderr(predicate::str::contains("detection ports"))
         .stdout(predicate::str::is_empty());
 }
 
@@ -225,6 +236,7 @@ fn ctrl_c_esce_con_codice_130_e_salva_il_file() {
         // per secondi), cosi il SIGINT arriva sempre a scansione in corso.
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_netward"))
             .args(["127.0.0.0/16", "--threads", "1", "-q", "-o", out_str])
+            .env("NETWARD_LANG", "en")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -262,22 +274,24 @@ fn ctrl_c_esce_con_codice_130_e_salva_il_file() {
 fn retries_zero_scansione_completa() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args(["127.0.0.1", "-p", "80", "--retries", "0", "--quiet"])
         .assert()
         .success()
         .stdout(predicate::str::contains("127.0.0.1"));
 }
 
-/// --retry-timeout 0: argomento non valido, errore su stderr con messaggio
-/// in italiano e exit code 1, prima di qualunque scansione.
+/// --retry-timeout 0: argomento non valido, errore su stderr e exit code 1,
+/// prima di qualunque scansione.
 #[test]
 fn retry_timeout_zero_errore() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args(["127.0.0.1", "-p", "80", "--retry-timeout", "0", "--quiet"])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("tentativi extra"))
+        .stderr(predicate::str::contains("retry timeout"))
         .stdout(predicate::str::is_empty());
 }
 
@@ -288,6 +302,7 @@ fn retry_timeout_zero_errore() {
 fn retries_uno_retry_timeout_200_scansione_completa() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-p",
@@ -309,6 +324,7 @@ fn retries_uno_retry_timeout_200_scansione_completa() {
 fn no_arp_scansione_completa() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-p",
@@ -324,12 +340,13 @@ fn no_arp_scansione_completa() {
         .stdout(predicate::str::contains("127.0.0.1"));
 }
 
-/// --arp-file con file inesistente: errore su una riga in italiano, exit
-/// code 1 e nessuna tabella su stdout, prima di qualunque scansione.
+/// --arp-file con file inesistente: errore su una riga, exit code 1 e
+/// nessuna tabella su stdout, prima di qualunque scansione.
 #[test]
 fn arp_file_inesistente_errore_prima_della_scansione() {
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-t",
@@ -340,7 +357,7 @@ fn arp_file_inesistente_errore_prima_della_scansione() {
         ])
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("errore"))
+        .stderr(predicate::str::contains("error"))
         .stdout(predicate::str::is_empty());
 }
 
@@ -358,6 +375,7 @@ fn arp_file_valido_scansione_completa() {
     let arp_str = arp.to_str().expect("percorso valido");
     Command::cargo_bin("netward")
         .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
         .args([
             "127.0.0.1",
             "-p",
@@ -371,4 +389,93 @@ fn arp_file_valido_scansione_completa() {
         .assert()
         .success()
         .stdout(predicate::str::contains("127.0.0.1"));
+}
+
+/// --lang it (T7.4): il messaggio di errore su un target non valido e in
+/// italiano, con il prefisso "errore:".
+#[test]
+fn lang_it_mostra_un_messaggio_italiano() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["999.1.1.1", "--lang", "it", "-t", "500", "--quiet"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("errore:"))
+        .stderr(predicate::str::contains("non e un indirizzo IPv4 valido"));
+}
+
+/// NETWARD_LANG=it (T7.4): idem, la variabile d'ambiente sceglie
+/// l'italiano senza bisogno di --lang.
+#[test]
+fn netward_lang_it_mostra_un_messaggio_italiano() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .env("NETWARD_LANG", "it")
+        .args(["999.1.1.1", "-t", "500", "--quiet"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("errore:"))
+        .stderr(predicate::str::contains("non e un indirizzo IPv4 valido"));
+}
+
+/// --lang xx (T7.4): codice lingua sconosciuto, exit code 2 e il messaggio
+/// nomina le lingue disponibili.
+#[test]
+fn lang_xx_esce_con_codice_2_e_nomina_le_lingue() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["--lang", "xx", "127.0.0.1"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("xx"))
+        .stderr(predicate::str::contains("en, it"));
+}
+
+/// --lang ripetuto (T7.4): con piu occorrenze vale l'ultima (qui "it"
+/// dopo "en"): il messaggio e in italiano.
+#[test]
+fn langripetuto_vale_lultima_occorrenza() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args([
+            "999.1.1.1",
+            "--lang",
+            "en",
+            "--lang",
+            "it",
+            "-t",
+            "500",
+            "--quiet",
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("non e un indirizzo IPv4 valido"));
+}
+
+/// --help --lang it (T7.4): l'aiuto e in italiano.
+#[test]
+fn help_con_lang_it_e_in_italiano() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["--help", "--lang", "it"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Scanner di rete in stile Angry IP Scanner",
+        ))
+        .stdout(predicate::str::contains("Target: IP, range"));
+}
+
+/// --help --lang en (T7.4): l'aiuto e in inglese.
+#[test]
+fn help_con_lang_en_e_in_inglese() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .args(["--help", "--lang", "en"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Angry IP Scanner-style network scanner",
+        ))
+        .stdout(predicate::str::contains("Target: IP, range"));
 }
