@@ -61,7 +61,12 @@ if [[ -d licenses ]]; then
 else
   echo "avviso: cartella licenses/ non trovata (UFL-1.0.txt)" >&2
 fi
-if [[ -f assets/icon.png ]]; then
+if [[ "$OS" == "linux" ]]; then
+  # Icona e script per aggiungere Netward al menu e al dock (vedi il README)
+  cp assets/netward.png "$STAGE/netward.png"
+  cp scripts/install-desktop.sh "$STAGE/install-desktop.sh"
+  chmod +x "$STAGE/install-desktop.sh"
+elif [[ -f assets/icon.png ]]; then
   cp assets/icon.png "$STAGE/icon.png"
 fi
 
