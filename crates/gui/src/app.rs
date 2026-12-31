@@ -292,6 +292,30 @@ fn language_selected_label(current: &str) -> String {
         .unwrap_or_else(|| current.to_string())
 }
 
+/// T9.2a: tab of the Preferences window. "Application" holds the
+/// language selector (later the theme and other app preferences);
+/// "Scanning" holds all the scan fields. Remembered for the session
+/// only: never saved to disk and never part of `Settings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PrefsTab {
+    #[default]
+    Application,
+    Scanning,
+}
+
+/// T9.2a: tab to keep after pressing "Apply". A validation error comes
+/// from the scanning fields, so the window switches to the "Scanning"
+/// tab to keep the error visible next to them; with valid input the
+/// current tab is kept (the window closes anyway). Pure function so
+/// the tab-switching rule can be unit-tested.
+fn tab_after_apply(current: PrefsTab, validation_ok: bool) -> PrefsTab {
+    if validation_ok {
+        current
+    } else {
+        PrefsTab::Scanning
+    }
+}
+
 /// T9.6: window state to persist: the last "normal" inner size and the
 /// maximized flag.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -377,6 +401,10 @@ pub struct App {
     prefs_open: bool,
     prefs_draft: Preferences,
     prefs_error: String,
+    /// T9.2a: tab currently shown in the Preferences window. Session
+    /// only (never saved to disk): reopening the window keeps the last
+    /// choice instead of resetting to the first tab.
+    prefs_tab: PrefsTab,
     /// Lingua scelta dall'utente (T7.5): "auto" oppure un codice lingua.
     /// Caricata dalle impostazioni all'avvio e aggiornata dal selettore
     /// nelle Preferenze; viene salvata con `save_settings`.
@@ -569,6 +597,7 @@ impl App {
             prefs_open: false,
             prefs_draft: prefs,
             prefs_error: String::new(),
+            prefs_tab: PrefsTab::default(),
             language: loaded.language,
             last_normal_size: initial_size,
             window_maximized: loaded.window_maximized,
@@ -1131,6 +1160,18 @@ impl App {
     /// nella lingua in uso) resta visibile dentro la finestra, che non si
     /// chiude. Le preferenze applicate valgono dalla scansione successiva
     /// (quella in corso non viene toccata).
+    ///
+    /// T9.2a: the window has two tabs selected by an always-visible
+    /// selector at the top: "Application" (for now only the language,
+    /// later the theme and other app preferences) and "Scanning" (all
+    /// the scan fields). Apply/Cancel and the error message stay below
+    /// the tabs and apply to both. The behavior is unchanged: the
+    /// language is applied and saved immediately (as before, even if
+    /// Cancel is pressed later); the scanning fields work on
+    /// `prefs_draft` and apply only with Apply. The chosen tab is
+    /// remembered for the session only (never saved to disk). A failed
+    /// validation switches to the "Scanning" tab so the error stays
+    /// visible next to the fields that caused it.
     fn show_prefs_window(&mut self, ctx: &egui::Context) {
         let mut open = self.prefs_open;
         // La richiesta di chiusura passa da un flag: `open` e borrowato da
@@ -1145,82 +1186,122 @@ impl App {
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
-                // Selettore della lingua (T7.5): applicato subito. Id fisso
-                // (non derivato dal testo): cambiare lingua non cambia
-                // lidentita del widget.
-                let items = language_items();
-                let selected = language_selected_label(&self.language);
+                // T9.2a: stable width across tabs, so switching tabs does
+                // not resize the window.
+                ui.set_min_width(460.0);
+                // T9.2a: tab selector, always visible at the top.
                 ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_prefs_language"));
-                    egui::ComboBox::from_id_salt("prefs_language")
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            for (code, label) in &items {
-                                if ui.selectable_label(*code == self.language, label).clicked() {
-                                    self.set_language(code);
-                                }
-                            }
+                    ui.selectable_value(
+                        &mut self.prefs_tab,
+                        PrefsTab::Application,
+                        i18n::tr("gui_prefs_tab_app"),
+                    );
+                    ui.selectable_value(
+                        &mut self.prefs_tab,
+                        PrefsTab::Scanning,
+                        i18n::tr("gui_prefs_tab_scan"),
+                    );
+                });
+                ui.separator();
+                match self.prefs_tab {
+                    // T9.2a: "Application" tab, for now only the language
+                    // selector (T7.5): applied immediately. Fixed id (not
+                    // derived from the text): changing language does not
+                    // change the widget identity.
+                    PrefsTab::Application => {
+                        let items = language_items();
+                        let selected = language_selected_label(&self.language);
+                        ui.horizontal(|ui| {
+                            ui.label(i18n::tr("gui_prefs_language"));
+                            egui::ComboBox::from_id_salt("prefs_language")
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    for (code, label) in &items {
+                                        if ui
+                                            .selectable_label(*code == self.language, label)
+                                            .clicked()
+                                        {
+                                            self.set_language(code);
+                                        }
+                                    }
+                                });
                         });
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_prefs_timeout"));
-                    ui.add(
-                        egui::DragValue::new(&mut self.prefs_draft.timeout_ms).range(1..=600_000),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_prefs_threads"));
-                    ui.add(
-                        egui::DragValue::new(&mut self.prefs_draft.threads)
-                            .range(MIN_THREADS..=MAX_THREADS),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_prefs_ports"));
-                    ui.text_edit_singleline(&mut self.prefs_draft.ports_text);
-                });
-                // Sezione "Rilevamento degli host" (T6.7c): sonde TCP, porte
-                // di rilevamento, tentativi extra e tabella ARP.
-                ui.add_space(6.0);
-                ui.strong(i18n::tr("gui_prefs_detection_section"));
-                ui.horizontal(|ui| {
-                    ui.checkbox(
-                        &mut self.prefs_draft.tcp_probe,
-                        i18n::tr("gui_prefs_tcp_probe"),
-                    )
-                    .on_hover_text(i18n::tr("gui_prefs_tcp_probe_hint"));
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_prefs_probe_ports"));
-                    ui.add_enabled(
-                        self.prefs_draft.tcp_probe,
-                        egui::TextEdit::singleline(&mut self.prefs_draft.probe_ports_text),
-                    )
-                    .on_hover_text(i18n::tr("gui_prefs_probe_ports_hint"));
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_prefs_retries"));
-                    ui.add(
-                        egui::DragValue::new(&mut self.prefs_draft.retries)
-                            .range(MIN_RETRIES..=MAX_RETRIES),
-                    )
-                    .on_hover_text(i18n::tr("gui_prefs_retries_hint"));
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_prefs_retry_timeout"));
-                    ui.add(
-                        egui::DragValue::new(&mut self.prefs_draft.retry_timeout_ms)
-                            .range(MIN_RETRY_TIMEOUT_MS..=MAX_RETRY_TIMEOUT_MS),
-                    )
-                    .on_hover_text(i18n::tr("gui_prefs_retry_timeout_hint"));
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(
-                        &mut self.prefs_draft.arp_detect,
-                        i18n::tr("gui_prefs_arp_detect"),
-                    )
-                    .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
-                });
+                    }
+                    // T9.2a: "Scanning" tab, all the scan fields in a
+                    // two-column grid (label, control) with generous
+                    // spacing.
+                    PrefsTab::Scanning => {
+                        egui::Grid::new("prefs_scan_grid")
+                            .num_columns(2)
+                            .spacing([12.0, 8.0])
+                            .show(ui, |ui| {
+                                ui.label(i18n::tr("gui_prefs_timeout"));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.prefs_draft.timeout_ms)
+                                        .range(1..=600_000),
+                                );
+                                ui.end_row();
+                                ui.label(i18n::tr("gui_prefs_threads"));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.prefs_draft.threads)
+                                        .range(MIN_THREADS..=MAX_THREADS),
+                                );
+                                ui.end_row();
+                                ui.label(i18n::tr("gui_prefs_ports"));
+                                // T9.2a: wide enough and not truncated
+                                // (the English label is longer).
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.prefs_draft.ports_text)
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                // Sezione "Rilevamento degli host" (T6.7c):
+                                // sonde TCP, porte di rilevamento, tentativi
+                                // extra e tabella ARP.
+                                ui.strong(i18n::tr("gui_prefs_detection_section"));
+                                ui.end_row();
+                                // Checkboxes on their own row (full width).
+                                ui.checkbox(
+                                    &mut self.prefs_draft.tcp_probe,
+                                    i18n::tr("gui_prefs_tcp_probe"),
+                                )
+                                .on_hover_text(i18n::tr("gui_prefs_tcp_probe_hint"));
+                                ui.end_row();
+                                ui.label(i18n::tr("gui_prefs_probe_ports"));
+                                ui.add_enabled(
+                                    self.prefs_draft.tcp_probe,
+                                    egui::TextEdit::singleline(
+                                        &mut self.prefs_draft.probe_ports_text,
+                                    )
+                                    .desired_width(220.0),
+                                )
+                                .on_hover_text(i18n::tr("gui_prefs_probe_ports_hint"));
+                                ui.end_row();
+                                ui.label(i18n::tr("gui_prefs_retries"));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.prefs_draft.retries)
+                                        .range(MIN_RETRIES..=MAX_RETRIES),
+                                )
+                                .on_hover_text(i18n::tr("gui_prefs_retries_hint"));
+                                ui.end_row();
+                                ui.label(i18n::tr("gui_prefs_retry_timeout"));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.prefs_draft.retry_timeout_ms)
+                                        .range(MIN_RETRY_TIMEOUT_MS..=MAX_RETRY_TIMEOUT_MS),
+                                )
+                                .on_hover_text(i18n::tr("gui_prefs_retry_timeout_hint"));
+                                ui.end_row();
+                                ui.checkbox(
+                                    &mut self.prefs_draft.arp_detect,
+                                    i18n::tr("gui_prefs_arp_detect"),
+                                )
+                                .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
+                                ui.end_row();
+                            });
+                    }
+                }
+                // Error and Apply/Cancel below the tabs: they apply to
+                // both tabs (T9.2a).
                 if !self.prefs_error.is_empty() {
                     ui.label(egui::RichText::new(&self.prefs_error).color(egui::Color32::RED));
                 }
@@ -1231,9 +1312,16 @@ impl App {
                                 self.prefs = self.prefs_draft.clone();
                                 self.prefs_error.clear();
                                 self.save_settings();
+                                self.prefs_tab = tab_after_apply(self.prefs_tab, true);
                                 close_requested = true;
                             }
-                            Err(e) => self.prefs_error = e,
+                            Err(e) => {
+                                self.prefs_error = e;
+                                // T9.2a: validation errors come from the
+                                // scanning fields, so switch to that tab
+                                // to keep the error visible.
+                                self.prefs_tab = tab_after_apply(self.prefs_tab, false);
+                            }
                         }
                     }
                     if ui.button(i18n::tr("gui_prefs_cancel")).clicked() {
@@ -1449,6 +1537,32 @@ mod tests {
             // Valore sconosciuto: mostrato com'e (nessun panic).
             assert_eq!(language_selected_label("xx"), "xx");
         });
+    }
+
+    /// T9.2a: the default Preferences tab is "Application"; a failed
+    /// validation switches the window to the "Scanning" tab (from any
+    /// starting tab), while valid input keeps the current tab.
+    #[test]
+    fn tab_after_apply_switches_to_scanning_on_validation_error() {
+        assert_eq!(PrefsTab::default(), PrefsTab::Application);
+        // Validation error: always the "Scanning" tab.
+        assert_eq!(
+            tab_after_apply(PrefsTab::Application, false),
+            PrefsTab::Scanning
+        );
+        assert_eq!(
+            tab_after_apply(PrefsTab::Scanning, false),
+            PrefsTab::Scanning
+        );
+        // Valid input: the current tab is kept.
+        assert_eq!(
+            tab_after_apply(PrefsTab::Application, true),
+            PrefsTab::Application
+        );
+        assert_eq!(
+            tab_after_apply(PrefsTab::Scanning, true),
+            PrefsTab::Scanning
+        );
     }
 
     #[test]

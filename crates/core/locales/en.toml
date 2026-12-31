@@ -123,6 +123,8 @@ gui_status_dead = "dead"
 gui_status_error = "error"
 # --- Graphical interface: preferences window, validation and settings messages ---
 gui_prefs_title = "Preferences"
+gui_prefs_tab_app = "Application"
+gui_prefs_tab_scan = "Scanning"
 gui_prefs_timeout = "Timeout (ms):"
 gui_prefs_threads = "Threads:"
 gui_prefs_ports = "Ports:"

@@ -121,6 +121,8 @@ gui_status_error = "errore"
 # GUI (T7.7): testi identici a quelli precedenti (chi usa la GUI in
 # italiano non vede differenze).
 gui_prefs_title = "Preferenze"
+gui_prefs_tab_app = "Applicazione"
+gui_prefs_tab_scan = "Scansione"
 gui_prefs_timeout = "Timeout (ms):"
 gui_prefs_threads = "Thread:"
 gui_prefs_ports = "Porte:"
