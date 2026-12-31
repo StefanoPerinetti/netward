@@ -18,11 +18,13 @@
 //! `MacFetcher` (lettura del MAC).
 
 use crate::fetcher::ScanContext;
+use async_trait::async_trait;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
 
 /// Numero massimo di byte letti dall'output di `arp` (1 MiB).
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -252,6 +254,60 @@ fn is_linux_arp_file(content: &str) -> bool {
         .is_some_and(|line| line.starts_with("IP address"))
 }
 
+/// Internal abstraction for reading the system ARP table. It lets the tests
+/// inject a fake reader and verify the cache and cancellation logic without
+/// touching the system (T8.4). The production implementation is
+/// `SystemReader`, which calls `read_system_table`.
+#[async_trait]
+trait ArpTableReader: Send + Sync {
+    /// One read of the system ARP table with the given timeout.
+    async fn read(&self, timeout: Duration) -> Option<ArpTable>;
+}
+
+/// Real reader used in production: `read_system_table`.
+struct SystemReader;
+
+#[async_trait]
+impl ArpTableReader for SystemReader {
+    async fn read(&self, timeout: Duration) -> Option<ArpTable> {
+        read_system_table(timeout).await
+    }
+}
+
+/// Cache lookup and refresh after the settle window: reuses a fresh
+/// snapshot when possible, otherwise reads the system table through
+/// `reader` and stores the result. Both the lock wait and the read are
+/// observed against `cancel`: on cancellation the function returns None
+/// without storing any snapshot. The mutex guard is dropped, and thanks
+/// to `kill_on_drop` in `run_command` a pending `arp` process is killed.
+async fn arp_table_from_cache<R: ArpTableReader>(
+    cache: &tokio::sync::Mutex<Option<Snapshot>>,
+    reader: &R,
+    probed_at: Instant,
+    cancel: &CancellationToken,
+) -> Option<Arc<ArpTable>> {
+    let mut guard = tokio::select! {
+        guard = cache.lock() => guard,
+        _ = cancel.cancelled() => return None,
+    };
+    let now = Instant::now();
+    if let Some(snapshot) = guard.as_ref() {
+        if snapshot_is_reusable(snapshot.taken_at, probed_at, now) {
+            return Some(Arc::clone(&snapshot.table));
+        }
+    }
+    let table = tokio::select! {
+        table = reader.read(ARP_READ_TIMEOUT) => table,
+        _ = cancel.cancelled() => return None,
+    };
+    let table = Arc::new(table?);
+    *guard = Some(Snapshot {
+        taken_at: Instant::now(),
+        table: Arc::clone(&table),
+    });
+    Some(table)
+}
+
 /// Tabella ARP da usare per il riconoscimento degli host: da `arp_file`
 /// se indicato (letto una sola volta per percorso), altrimenti dalla
 /// tabella di sistema, dopo aver atteso ARP_SETTLE dall'inizio del
@@ -268,24 +324,7 @@ pub(crate) async fn arp_table_for(probed_at: Instant, ctx: &ScanContext) -> Opti
         _ = tokio::time::sleep_until(deadline) => {}
         _ = ctx.cancel.cancelled() => return None,
     }
-    let mut guard = ARP_CACHE.lock().await;
-    let now = Instant::now();
-    if let Some(snapshot) = guard.as_ref() {
-        if snapshot_is_reusable(snapshot.taken_at, probed_at, now) {
-            return Some(Arc::clone(&snapshot.table));
-        }
-    }
-    match read_system_table(ARP_READ_TIMEOUT).await {
-        Some(table) => {
-            let table = Arc::new(table);
-            *guard = Some(Snapshot {
-                taken_at: Instant::now(),
-                table: Arc::clone(&table),
-            });
-            Some(table)
-        }
-        None => None,
-    }
+    arp_table_from_cache(&ARP_CACHE, &SystemReader, probed_at, &ctx.cancel).await
 }
 
 /// Tabella ARP letta da un file (formato BSD `arp -an` o Linux
@@ -745,5 +784,144 @@ Interface: 192.168.1.5 --- 0x4
         } else {
             assert!(result.is_none(), "su altre piattaforme deve essere None");
         }
+    }
+
+    // ---- cache lookup with an injectable reader (T8.4) ----
+
+    /// Fake reader that never completes: used when the read must stay in
+    /// progress (or must never happen) without signalling anything.
+    struct PendingReader;
+
+    #[async_trait]
+    impl ArpTableReader for PendingReader {
+        async fn read(&self, _timeout: Duration) -> Option<ArpTable> {
+            std::future::pending().await
+        }
+    }
+
+    /// Fake reader that signals the start of the read on a oneshot channel
+    /// and then never completes: keeps the system read in progress while
+    /// the token is cancelled.
+    struct HangingReader {
+        started: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    }
+
+    #[async_trait]
+    impl ArpTableReader for HangingReader {
+        async fn read(&self, _timeout: Duration) -> Option<ArpTable> {
+            if let Some(sender) = self.started.lock().expect("mutex del test").take() {
+                let _ = sender.send(());
+            }
+            std::future::pending().await
+        }
+    }
+
+    /// Fake reader that returns a fixed table and counts the calls.
+    struct FixedReader {
+        counter: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl ArpTableReader for FixedReader {
+        async fn read(&self, _timeout: Duration) -> Option<ArpTable> {
+            self.counter
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(ArpTable::parse_bsd(
+                "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+            ))
+        }
+    }
+
+    /// Cancellation while waiting for the cache lock: the call returns
+    /// None without the test releasing the lock (T8.4). The 5 s timeout
+    /// is only a safety net against a deadlock.
+    #[tokio::test]
+    async fn cancellation_while_waiting_for_the_lock() {
+        let cache = Arc::new(tokio::sync::Mutex::new(None));
+        let guard = cache.lock().await; // the test holds the lock
+        let cancel = CancellationToken::new();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task_cache = Arc::clone(&cache);
+        let task_cancel = cancel.clone();
+        let handle = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            arp_table_from_cache(&task_cache, &PendingReader, Instant::now(), &task_cancel).await
+        });
+        // Wait until the task has started: with the current-thread test
+        // runtime it then parks on the held lock before the test resumes.
+        started_rx.await.expect("il task deve partire");
+        cancel.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("la chiamata non deve bloccarsi sul lock")
+            .expect("il task non deve fallire");
+        assert!(result.is_none());
+        drop(guard);
+    }
+
+    /// Cancellation during the system read: the call returns None and no
+    /// snapshot is stored (T8.4). The 5 s timeout is only a safety net.
+    #[tokio::test]
+    async fn cancellation_during_the_system_read() {
+        let cache = Arc::new(tokio::sync::Mutex::new(None));
+        let cancel = CancellationToken::new();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let reader = HangingReader {
+            started: std::sync::Mutex::new(Some(started_tx)),
+        };
+        let task_cache = Arc::clone(&cache);
+        let task_cancel = cancel.clone();
+        let handle = tokio::spawn(async move {
+            arp_table_from_cache(&task_cache, &reader, Instant::now(), &task_cancel).await
+        });
+        // Wait until the reader is actually running, then cancel.
+        started_rx.await.expect("il lettore deve essere chiamato");
+        cancel.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("la chiamata non deve bloccarsi sulla lettura")
+            .expect("il task non deve fallire");
+        assert!(result.is_none());
+        let stored = cache.lock().await;
+        assert!(stored.is_none(), "nessuno snapshot deve essere salvato");
+    }
+
+    /// A fresh snapshot in the cache is reused without reading (T8.4).
+    #[tokio::test]
+    async fn fresh_snapshot_is_reused_without_reading() {
+        let cache = tokio::sync::Mutex::new(Some(Snapshot {
+            taken_at: Instant::now(),
+            table: Arc::new(ArpTable::default()),
+        }));
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reader = FixedReader {
+            counter: Arc::clone(&counter),
+        };
+        let result =
+            arp_table_from_cache(&cache, &reader, Instant::now(), &CancellationToken::new()).await;
+        assert!(result.is_some());
+        assert_eq!(
+            counter.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "lo snapshot fresco non deve causare una lettura"
+        );
+    }
+
+    /// A successful read stores a snapshot in the cache (T8.4).
+    #[tokio::test]
+    async fn successful_read_stores_a_snapshot() {
+        let cache = tokio::sync::Mutex::new(None);
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reader = FixedReader {
+            counter: Arc::clone(&counter),
+        };
+        let result =
+            arp_table_from_cache(&cache, &reader, Instant::now(), &CancellationToken::new()).await;
+        let table = result.expect("la lettura deve riuscire");
+        assert!(table.contains(ip([192, 0, 2, 1])));
+        assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let stored = cache.lock().await;
+        let snapshot = stored.as_ref().expect("uno snapshot deve essere salvato");
+        assert!(snapshot.table.contains(ip([192, 0, 2, 1])));
     }
 }
