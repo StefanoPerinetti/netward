@@ -435,7 +435,7 @@ valori del core e file esportati neutri, testi tradotti solo a video; dipendenza
       chiavi, guida per i traduttori); chiavi di prova `i18n_selftest_*`
       rimosse in T7.10
 
-## Fase 8: pulizia tecnica e test indipendenti dalla VPN
+## Fase 8: pulizia tecnica e test indipendenti dalla VPN (completata 2026-12-31)
 
 Motivo: per provare Windows e Linux nelle VM serve la VPN, e con la VPN attiva 6 test
 di `fetchers/ping.rs` falliscono (l'indirizzo non instradabile 192.0.2.1 viene
@@ -452,7 +452,7 @@ instradato nella VPN e risponde).
       con 18 core saturi): 0 fallimenti, margine minimo circa 16x, nessuna modifica.
       Resta tenuto d'occhio solo `ctrl_c_esce_con_codice_130...` (dipende dalla velocita
       della macchina, vedi T6.20): se la CI lo fa fallire di nuovo, intervenire con i dati
-- [ ] T8.4 Tabella ARP, solo `arp_table.rs`: la cancellazione si vede anche mentre si
+- [x] T8.4 Tabella ARP, solo `arp_table.rs`: la cancellazione si vede anche mentre si
       attende il mutex della tabella e durante la lettura (prima fino a 2 s non
       osservati); lettore iniettabile per testarlo senza il sistema
 - [x] T8.4-bis `--arp-file -`: tabella ARP da stdin (`arp -an | netward ... --arp-file -`),
@@ -460,7 +460,9 @@ instradato nella VPN e risponde).
       sincrona prima della scansione, massimo 1 MiB
 - [x] T8.4-ter Errori di `--arp-file -` con uscita 1 come le altre validazioni (rimuovere
       `InvalidArgumentError` e la modifica a `main.rs`)
-- [ ] T8.5 Avviso `actions/checkout`, permessi minimi, eventuale cache di `cargo`
+- [x] T8.5 CI: `checkout@v5` e cache gia presenti; aggiunti permessi minimi (`contents:
+      read`), `concurrency` con cancellazione dei run vecchi, `--locked`, timeout e un
+      job `lint` (fmt + clippy `-D warnings`). Verificata verde su 4 job (2026-12-31)
 
 ## Fase 9: aspetto e miglioramenti della GUI
 
