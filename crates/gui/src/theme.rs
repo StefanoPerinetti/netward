@@ -137,7 +137,7 @@ impl Palette {
             text: rgb(0x0F2430),
             muted: rgb(0x4F6B77),
             dead: rgb(0x5F7884),
-            accent: rgb(0x0B8577),
+            accent: rgb(0x087868),
             on_accent: rgb(0xFFFFFF),
             alive: rgb(0x0B7A5A),
             warn: rgb(0xB45309),
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(l.text, rgb(0x0F2430));
         assert_eq!(l.muted, rgb(0x4F6B77));
         assert_eq!(l.dead, rgb(0x5F7884));
-        assert_eq!(l.accent, rgb(0x0B8577));
+        assert_eq!(l.accent, rgb(0x087868));
         assert_eq!(l.on_accent, rgb(0xFFFFFF));
         assert_eq!(l.alive, rgb(0x0B7A5A));
         assert_eq!(l.warn, rgb(0xB45309));
@@ -465,6 +465,8 @@ mod tests {
         assert!(contrast_ratio(p.alive, p.card) >= 4.5, "alive/card");
         assert!(contrast_ratio(p.warn, p.bars) >= 4.5, "warn/bars");
         assert!(contrast_ratio(p.error, p.card) >= 4.5, "error/card");
+        assert!(contrast_ratio(p.accent, p.header) >= 4.5, "accent/header");
+        assert!(contrast_ratio(p.muted, p.header) >= 4.5, "muted/header");
     }
 
     /// WCAG AA (4.5:1) for the semantic text colors, light theme.
@@ -483,6 +485,8 @@ mod tests {
         assert!(contrast_ratio(p.alive, p.card) >= 4.5, "alive/card");
         assert!(contrast_ratio(p.warn, p.bars) >= 4.5, "warn/bars");
         assert!(contrast_ratio(p.error, p.card) >= 4.5, "error/card");
+        assert!(contrast_ratio(p.accent, p.header) >= 4.5, "accent/header");
+        assert!(contrast_ratio(p.muted, p.header) >= 4.5, "muted/header");
     }
 
     /// `install` on a plain context does not panic, registers the three

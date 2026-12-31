@@ -81,19 +81,25 @@ fn column_def(col: Column, is_last: bool) -> TableColumn {
     }
 }
 
-/// Header title of a column, with the ASCII sort arrow: " ^" when the
-/// column is sorted ascending, " v" when descending, no arrow for the
-/// other columns or when nothing is sorted. ASCII on purpose: the
-/// default egui font has no Unicode arrows (it would show an empty
-/// box). Pure function extracted from the header drawing so the arrow
-/// logic can be unit-tested (T9.4).
+/// Header title of a column, in uppercase with the sort arrow: "IP ▲"
+/// when the column is sorted ascending, "RTT ▼" when descending, no
+/// arrow for the other columns or when nothing is sorted. The glyphs
+/// U+25B2 / U+25BC are in the embedded fonts (T9.4b-D). Pure function
+/// extracted from the header drawing so the arrow logic can be
+/// unit-tested (T9.4).
 fn column_header_title(col: Column, sort: Option<(Column, SortDir)>) -> String {
     let arrow = match sort {
-        Some((c, SortDir::Asc)) if c == col => " ^",
-        Some((c, SortDir::Desc)) if c == col => " v",
+        Some((c, SortDir::Asc)) if c == col => " ▲",
+        Some((c, SortDir::Desc)) if c == col => " ▼",
         _ => "",
     };
-    format!("{}{arrow}", col.label())
+    format!("{}{arrow}", col.label().to_uppercase())
+}
+
+/// True when `col` is the column currently sorted (T9.4b-D): used to
+/// pick the accent color of the header text. Pure function, tested.
+fn is_sorted_column(col: Column, sort: Option<(Column, SortDir)>) -> bool {
+    sort.is_some_and(|(c, _)| c == col)
 }
 
 /// Frazione 0.0-1.0 per la barra di avanzamento; 0.0 se il totale non e noto.
@@ -1077,21 +1083,41 @@ impl App {
                     .header(36.0, |mut header| {
                         for &col in &columns {
                             header.col(|ui| {
+                                // T9.4b-D: header background, painted before
+                                // the label. The rect is expanded horizontally
+                                // by half the item spacing so no stripes are
+                                // left between the cells. The palette is read
+                                // before `ui` (see `palette` above).
+                                let rect = ui
+                                    .max_rect()
+                                    .expand2(egui::vec2(ui.spacing().item_spacing.x / 2.0, 0.0));
+                                ui.painter().rect_filled(rect, 0.0, palette.header);
                                 // Etichetta tradotta (T7.5): l'id della
                                 // tabella usa invece `columns_signature`,
                                 // basata su `name()` (stabile tra le lingue).
                                 let title = column_header_title(col, sort);
-                                // The header has a fixed height (36.0), so a
-                                // long title is truncated to one line with
-                                // "...". The clickable label keeps the
-                                // sort-on-click behavior (the ASCII arrows
-                                // stay inside the title) and shows the full
-                                // title as a tooltip on hover, but only when
-                                // the text is actually elided.
+                                // T9.4b-D: small uppercase text (the title is
+                                // already uppercase with the ▲/▼ arrow); the
+                                // sorted column uses the accent color, the
+                                // others the muted color. The header has a
+                                // fixed height (36.0), so a long title is
+                                // truncated to one line with "...". The
+                                // clickable label keeps the sort-on-click
+                                // behavior (the arrows stay inside the title)
+                                // and shows the full title as a tooltip on
+                                // hover, but only when the text is actually
+                                // elided.
+                                let header_color = if is_sorted_column(col, sort) {
+                                    palette.accent
+                                } else {
+                                    palette.muted
+                                };
                                 let response = ui.add(
-                                    egui::Label::new(egui::RichText::new(title))
-                                        .truncate()
-                                        .sense(egui::Sense::click()),
+                                    egui::Label::new(
+                                        egui::RichText::new(title).small().color(header_color),
+                                    )
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
                                 );
                                 if response.clicked() {
                                     sort_click = Some(col);
@@ -1648,21 +1674,56 @@ mod tests {
         });
     }
 
-    /// T9.4: the header title carries the ASCII sort arrow (" ^" for the
-    /// ascending sorted column, " v" for descending) and no arrow for the
-    /// other columns or when nothing is sorted.
+    /// T9.4b-D: the header title is uppercase and carries the sort arrow
+    /// ("IP ▲" for the ascending sorted column, "RTT ▼" for descending)
+    /// and no arrow for the other columns or when nothing is sorted.
     #[test]
-    fn column_header_title_adds_ascii_sort_arrow() {
+    fn column_header_title_adds_sort_arrow() {
         i18n::with_language("en", || {
             let asc = Some((Column::Ip, SortDir::Asc));
             let desc = Some((Column::Rtt, SortDir::Desc));
-            assert_eq!(column_header_title(Column::Ip, asc), "IP ^");
-            assert_eq!(column_header_title(Column::Rtt, desc), "RTT v");
+            assert_eq!(column_header_title(Column::Ip, asc), "IP ▲");
+            assert_eq!(column_header_title(Column::Rtt, desc), "RTT ▼");
             // The arrow does not leak into the other columns.
-            assert_eq!(column_header_title(Column::Status, asc), "Status");
+            assert_eq!(column_header_title(Column::Status, asc), "STATUS");
             // Nothing sorted: no arrow.
             assert_eq!(column_header_title(Column::Ip, None), "IP");
         });
+        // Uppercase applies to the Italian labels too (T9.4b-D).
+        i18n::with_language("it", || {
+            let asc = Some((Column::Status, SortDir::Asc));
+            assert_eq!(column_header_title(Column::Status, asc), "STATO ▲");
+        });
+    }
+
+    /// T9.4b-D: `is_sorted_column` is true only for the column currently
+    /// sorted (used to pick the accent color of the header text).
+    #[test]
+    fn is_sorted_column_matches_the_sorted_column() {
+        let asc = Some((Column::Ip, SortDir::Asc));
+        assert!(is_sorted_column(Column::Ip, asc));
+        assert!(!is_sorted_column(Column::Rtt, asc));
+        let desc = Some((Column::Status, SortDir::Desc));
+        assert!(is_sorted_column(Column::Status, desc));
+        assert!(!is_sorted_column(Column::Ip, desc));
+        // Nothing sorted: no column is sorted.
+        assert!(!is_sorted_column(Column::Ip, None));
+    }
+
+    /// T9.4b-D: WCAG AA (4.5:1) for the header text colors on the header
+    /// background, dark and light themes. If a check fails: report the
+    /// numbers, do not change the palette.
+    #[test]
+    fn header_text_contrast_meets_wcag_aa() {
+        for (name, p) in [
+            ("dark", theme::Palette::dark()),
+            ("light", theme::Palette::light()),
+        ] {
+            let accent = theme::contrast_ratio(p.accent, p.header);
+            let muted = theme::contrast_ratio(p.muted, p.header);
+            assert!(accent >= 4.5, "{name}: accent/header = {accent:.2}");
+            assert!(muted >= 4.5, "{name}: muted/header = {muted:.2}");
+        }
     }
 
     #[test]
