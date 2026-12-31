@@ -589,6 +589,32 @@ pub fn build_target_string(start: &str, end: &str) -> String {
     }
 }
 
+/// Kind of status shown in the Status column (T9.4b-B): pure logic,
+/// no drawing. `Alive` when the host answered, `Error` when the ping
+/// probe failed with a resource error, `Dead` otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    /// The host is alive.
+    Alive,
+    /// The host did not answer and the ping probe reported no error.
+    Dead,
+    /// The ping probe failed (e.g. resource errors).
+    Error,
+}
+
+/// Classifies a host result for the Status column: `Alive` if the host
+/// is alive, otherwise `Error` if the ping probe failed, otherwise
+/// `Dead`. Same logic the Status cell used to inline.
+pub fn status_kind(r: &HostResult) -> StatusKind {
+    if r.is_alive() {
+        StatusKind::Alive
+    } else if ping_error(r) {
+        StatusKind::Error
+    } else {
+        StatusKind::Dead
+    }
+}
+
 /// Testo della cella per una colonna ("-" se il dato manca).
 pub fn cell_text(r: &HostResult, col: Column) -> String {
     match col {
@@ -596,12 +622,10 @@ pub fn cell_text(r: &HostResult, col: Column) -> String {
         Column::Status => {
             // Stati tradotti (T7.6): l'ordinamento per questa colonna usa
             // pero i dati (`is_alive`), non questo testo (vedi compare_rows).
-            if r.is_alive() {
-                i18n::tr("gui_status_alive")
-            } else if ping_error(r) {
-                i18n::tr("gui_status_error")
-            } else {
-                i18n::tr("gui_status_dead")
+            match status_kind(r) {
+                StatusKind::Alive => i18n::tr("gui_status_alive"),
+                StatusKind::Error => i18n::tr("gui_status_error"),
+                StatusKind::Dead => i18n::tr("gui_status_dead"),
             }
         }
         Column::Rtt => match rtt_of(r) {
@@ -1359,6 +1383,27 @@ mod tests {
             let err = error_host("10.0.0.3");
             assert_eq!(cell_text(&err, Column::Status), "error");
         });
+    }
+
+    /// `status_kind` classifies an alive host (T9.4b-B).
+    #[test]
+    fn status_kind_alive() {
+        let r = host("10.0.0.1", Some(1), None, vec![]);
+        assert_eq!(status_kind(&r), StatusKind::Alive);
+    }
+
+    /// `status_kind` classifies a dead host without ping error (T9.4b-B).
+    #[test]
+    fn status_kind_dead() {
+        let r = host("10.0.0.2", None, None, vec![]);
+        assert_eq!(status_kind(&r), StatusKind::Dead);
+    }
+
+    /// `status_kind` reports Error when the ping probe failed (T9.4b-B).
+    #[test]
+    fn status_kind_error_when_ping_failed() {
+        let r = error_host("10.0.0.3");
+        assert_eq!(status_kind(&r), StatusKind::Error);
     }
 
     #[test]
