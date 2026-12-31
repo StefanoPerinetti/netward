@@ -1110,14 +1110,22 @@ impl App {
                                 for &col in &columns {
                                     header.col(|ui| {
                                         // T9.4b-D: header background, painted before
-                                        // the label. The rect is expanded horizontally
-                                        // by half the item spacing so no stripes are
-                                        // left between the cells. The palette is read
-                                        // before `ui` (see `palette` above).
-                                        let rect = ui.max_rect().expand2(egui::vec2(
-                                            ui.spacing().item_spacing.x / 2.0,
-                                            0.0,
-                                        ));
+                                        // the label. T9.4b-E2: the rect also covers the
+                                        // table's cell margins vertically, so no
+                                        // card-colored gap shows above the header (the
+                                        // gap measured 2 pt, equal to `cell_margin.top`)
+                                        // or below it. It reaches the top of the card
+                                        // content, never the 1 pt border. The
+                                        // horizontal expansion by half the item spacing
+                                        // is unchanged (no stripes between the cells).
+                                        // The palette is read before `ui` (see
+                                        // `palette` above).
+                                        let cell_margin = ui.visuals().table.cell_margin;
+                                        let mut rect = ui.max_rect();
+                                        rect.min.x -= ui.spacing().item_spacing.x / 2.0;
+                                        rect.max.x += ui.spacing().item_spacing.x / 2.0;
+                                        rect.min.y -= cell_margin.top as f32;
+                                        rect.max.y += cell_margin.bottom as f32;
                                         ui.painter().rect_filled(rect, 0.0, palette.header);
                                         // Etichetta tradotta (T7.5): l'id della
                                         // tabella usa invece `columns_signature`,
