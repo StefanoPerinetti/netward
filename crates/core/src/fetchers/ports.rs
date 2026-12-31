@@ -117,7 +117,14 @@ impl Fetcher for PortsFetcher {
     /// elenco non affidabile.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
         let timeout = Duration::from_millis(ctx.config.timeout_ms.max(1));
-        let outcome = scan_ports(ip, &ctx.config.ports, timeout, &ctx.cancel).await;
+        let outcome = scan_ports(
+            Arc::new(RealConnector),
+            ip,
+            &ctx.config.ports,
+            timeout,
+            &ctx.cancel,
+        )
+        .await;
         // Con cache condivisa: registra l'esito per il fetcher banner. Il
         // valore restituito da fetch non cambia.
         if let Some(cache) = &self.cache {
@@ -133,10 +140,44 @@ impl Fetcher for PortsFetcher {
     }
 }
 
+/// Internal abstraction for a single TCP connect attempt (T8.3). It lets
+/// the tests inject a fake connector and verify that the port probes run
+/// in parallel without touching the network. The production implementation
+/// is `RealConnector`, which performs the same connect with timeout as
+/// before; the cancellation select stays in `probe_once`, so the behaviour
+/// is unchanged.
+#[async_trait]
+trait PortConnector: Send + Sync {
+    /// One connect attempt with the given timeout window. Returns the
+    /// classified outcome of the attempt.
+    async fn connect(&self, ip: IpAddr, port: u16, timeout: Duration) -> ProbeResult;
+}
+
+/// Real connector used in production: TCP connect with timeout, classifying
+/// the error (EMFILE/ENFILE vs closed).
+struct RealConnector;
+
+#[async_trait]
+impl PortConnector for RealConnector {
+    async fn connect(&self, ip: IpAddr, port: u16, timeout: Duration) -> ProbeResult {
+        let result =
+            tokio::time::timeout(timeout, tokio::net::TcpStream::connect((ip, port))).await;
+        match result {
+            Ok(Ok(_)) => ProbeResult::Open,
+            Ok(Err(error)) => match classify_connect_error(&error) {
+                ConnectOutcome::FdExhausted => ProbeResult::FdExhausted,
+                ConnectOutcome::Closed => ProbeResult::Closed,
+            },
+            Err(_) => ProbeResult::Closed, // timeout: porta chiusa
+        }
+    }
+}
+
 /// Probe una TCP connect per ogni porta (uniche) con al massimo MAX_PARALLEL
 /// connessioni in volo. Ritorna le porte aperte in ordine crescente, oppure
 /// FdExhausted se almeno una prova e fallita per file descriptor esauriti.
-async fn scan_ports(
+async fn scan_ports<C: PortConnector + 'static>(
+    connector: Arc<C>,
     ip: IpAddr,
     ports: &[u16],
     timeout: Duration,
@@ -153,10 +194,11 @@ async fn scan_ports(
         }
         let semaphore = Arc::clone(&semaphore);
         let cancel = cancel.clone();
+        let connector = Arc::clone(&connector);
         tasks.push(tokio::spawn(async move {
             (
                 port,
-                probe_once(semaphore, ip, port, timeout, &cancel).await,
+                probe_once(&*connector, semaphore, ip, port, timeout, &cancel).await,
             )
         }));
     }
@@ -184,7 +226,8 @@ async fn scan_ports(
 /// esauriti attende FD_RETRY_DELAY e ritenta fino a FD_RETRIES volte; se
 /// fallisce di nuovo il risultato e non affidabile (FdExhausted).
 /// Il semaphore arriva per valore (Arc): acquire_owned richiede Arc<Self>.
-async fn probe_once(
+async fn probe_once<C: PortConnector>(
+    connector: &C,
     semaphore: Arc<Semaphore>,
     ip: IpAddr,
     port: u16,
@@ -198,16 +241,7 @@ async fn probe_once(
     let mut retries = 0;
     loop {
         let result = tokio::select! {
-            result = tokio::time::timeout(timeout, tokio::net::TcpStream::connect((ip, port))) => {
-                match result {
-                    Ok(Ok(_)) => ProbeResult::Open,
-                    Ok(Err(error)) => match classify_connect_error(&error) {
-                        ConnectOutcome::FdExhausted => ProbeResult::FdExhausted,
-                        ConnectOutcome::Closed => ProbeResult::Closed,
-                    },
-                    Err(_) => ProbeResult::Closed, // timeout: porta chiusa
-                }
-            }
+            result = connector.connect(ip, port, timeout) => result,
             _ = cancel.cancelled() => return ProbeResult::Closed,
         };
         match result {
@@ -235,6 +269,7 @@ async fn probe_once(
 mod tests {
     use super::*;
     use crate::config::ScanConfig;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
     use tokio::net::TcpListener;
 
@@ -295,23 +330,58 @@ mod tests {
         drop((l1, l2));
     }
 
+    /// Fake connector for tests: records the maximum number of probes in
+    /// flight at the same time and waits a short controlled moment before
+    /// returning Closed. Used to verify that the port probes run in
+    /// parallel without touching the network and without measuring real
+    /// time (T8.3).
+    struct FakeConnector {
+        in_flight: Arc<AtomicUsize>,
+        max_in_flight: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl PortConnector for FakeConnector {
+        async fn connect(&self, _ip: IpAddr, _port: u16, _timeout: Duration) -> ProbeResult {
+            let current = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_in_flight.fetch_max(current, Ordering::SeqCst);
+            // Short controlled wait so overlapping probes are observable.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            ProbeResult::Closed
+        }
+    }
+
     #[tokio::test]
     async fn prove_in_parallelo_non_seriali_sul_timeout() {
-        // 192.0.2.1 (RFC 5737, non instradabile): ogni connect impiega il
-        // timeout pieno. Con 64 porte (> MAX_PARALLEL) il bound e di ~2 round
-        // di timeout; in seriale servirebbero 64 x 400ms >= 25s.
+        // The fake connector records the maximum number of probes in flight
+        // at the same time: with 64 ports (> MAX_PARALLEL) the probes must
+        // overlap (max > 1) and never exceed the concurrency limit. The
+        // target IP is inert data (the connector is fake): 240.0.0.1 is a
+        // reserved address that can never answer. No network and no real
+        // time measurement (T8.3).
         let ports: Vec<u16> = (1024..1088).collect();
-        let ctx = context(400, ports);
-        let start = Instant::now();
-        let value = PortsFetcher::new()
-            .fetch(IpAddr::from([192, 0, 2, 1]), &ctx)
-            .await;
-        assert_eq!(value, FetchValue::OpenPorts(vec![]));
-        let elapsed = start.elapsed();
-        assert!(
-            elapsed < Duration::from_secs(5),
-            "prove non parallele: {elapsed:?}"
-        );
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let connector = Arc::new(FakeConnector {
+            in_flight: Arc::clone(&in_flight),
+            max_in_flight: Arc::clone(&max_in_flight),
+        });
+        let outcome = scan_ports(
+            connector,
+            IpAddr::from([240, 0, 0, 1]),
+            &ports,
+            Duration::from_millis(400),
+            &CancellationToken::new(),
+        )
+        .await;
+        match outcome {
+            ScanOutcome::Open(open) => assert!(open.is_empty(), "no open ports expected"),
+            ScanOutcome::FdExhausted => panic!("expected empty OpenPorts, got FdExhausted"),
+        }
+        let max = max_in_flight.load(Ordering::SeqCst);
+        assert!(max > 1, "probes must run in parallel: max {max}");
+        assert!(max <= MAX_PARALLEL, "concurrency limit exceeded: {max}");
     }
 
     #[tokio::test]

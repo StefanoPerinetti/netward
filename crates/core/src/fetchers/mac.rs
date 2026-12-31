@@ -437,7 +437,7 @@ mod tests {
 
     /// Stesso file ma IP diverso: nessuna voce nella tabella. Su macOS
     /// viene eseguito anche il fallback `arp -n <ip>`: per gli IP di
-    /// documentazione 192.0.2.x risponde senza voce, quindi NotAvailable
+    /// documentazione risponde senza voce, quindi NotAvailable
     /// su qualsiasi piattaforma.
     #[tokio::test]
     async fn fetch_arp_file_ip_diverso_not_available() {
@@ -464,7 +464,11 @@ mod tests {
             cancel.cancel();
         });
         let start = Instant::now();
-        let value = MacFetcher.fetch(ipv4([192, 0, 2, 1]), &ctx).await;
+        // Reserved address (240.0.0.0/4): it can never appear in the system
+        // ARP table, so the outcome is NotAvailable regardless of the
+        // network. A VPN can route documentation ranges and make a host
+        // answer, which would break the expectation (T8.3).
+        let value = MacFetcher.fetch(ipv4([240, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::NotAvailable);
         assert!(
             start.elapsed() < Duration::from_secs(2),
