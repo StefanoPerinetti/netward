@@ -1598,9 +1598,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ================================
 GNU General Public License v3.0 or later
 Usata da:
-- netward-cli 0.2.0
-- netward-core 0.2.0
-- netward-gui 0.2.0
+- netward-cli 0.3.0
+- netward-core 0.3.0
+- netward-gui 0.3.0
 
 GNU GENERAL PUBLIC LICENSE
 Version 3, 29 June 2007
