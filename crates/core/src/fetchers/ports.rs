@@ -293,20 +293,15 @@ mod tests {
         (listener, port)
     }
 
-    /// Porta effimera subito liberata: sulla loopback la connect viene
-    /// rifiutata all'istante (porta chiusa).
-    async fn closed_port() -> u16 {
-        let (_, port) = open_listener().await;
-        port
-    }
-
     #[tokio::test]
     async fn porta_aperta_rilevata_e_porta_chiusa_assente() {
-        // Criterio di accettazione: listener effimero rilevato, porta
-        // chiusa assente dal risultato.
+        // Acceptance criterion: an ephemeral listener is detected as an
+        // open port. Only the open port is in the request list: a released
+        // port could be reused by a parallel test, so the "closed port
+        // absent from the result" logic is verified deterministically by
+        // closed_port_absent_from_result with the fake connector.
         let (listener, open) = open_listener().await;
-        let closed = closed_port().await;
-        let ctx = context(1000, vec![open, closed]);
+        let ctx = context(1000, vec![open]);
         let value = PortsFetcher::new()
             .fetch(IpAddr::from([127, 0, 0, 1]), &ctx)
             .await;
@@ -384,6 +379,50 @@ mod tests {
         assert!(max <= MAX_PARALLEL, "concurrency limit exceeded: {max}");
     }
 
+    /// Fake connector with a fixed per-port outcome: ports listed in
+    /// `open_ports` answer Open, every other port answers Closed. Lets the
+    /// tests verify the "closed port absent from the result" logic with
+    /// arbitrary port numbers, without touching the network and without
+    /// relying on a released ephemeral port staying free.
+    struct FixedOutcomeConnector {
+        open_ports: Vec<u16>,
+    }
+
+    #[async_trait]
+    impl PortConnector for FixedOutcomeConnector {
+        async fn connect(&self, _ip: IpAddr, port: u16, _timeout: Duration) -> ProbeResult {
+            if self.open_ports.contains(&port) {
+                ProbeResult::Open
+            } else {
+                ProbeResult::Closed
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_port_absent_from_result() {
+        // Deterministic counterpart of the acceptance criterion: the fake
+        // connector decides the outcome per port (arbitrary numbers, no
+        // network). Port 80 is open, ports 81 and 82 are closed: only 80
+        // must appear in the result. The target IP is inert data (the
+        // connector is fake): 240.0.0.1 is a reserved address.
+        let connector = Arc::new(FixedOutcomeConnector {
+            open_ports: vec![80],
+        });
+        let outcome = scan_ports(
+            connector,
+            IpAddr::from([240, 0, 0, 1]),
+            &[80, 81, 82],
+            Duration::from_millis(400),
+            &CancellationToken::new(),
+        )
+        .await;
+        match outcome {
+            ScanOutcome::Open(open) => assert_eq!(open, vec![80u16]),
+            ScanOutcome::FdExhausted => panic!("expected OpenPorts, got FdExhausted"),
+        }
+    }
+
     #[tokio::test]
     async fn token_cancellato_termina_subito_senza_porte() {
         // Cancellazione prima dell'avvio: nessuna prova deve essere lanciata
@@ -405,10 +444,9 @@ mod tests {
         // Con cache condivisa: fetch registra le porte aperte (ordinate) e
         // il valore restituito non cambia.
         let (listener, open) = open_listener().await;
-        let closed = closed_port().await;
         let cache = Arc::new(PortCache::new());
         let fetcher = PortsFetcher::with_cache(Arc::clone(&cache));
-        let ctx = context(1000, vec![open, closed]);
+        let ctx = context(1000, vec![open]);
         let value = fetcher.fetch(IpAddr::from([127, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::OpenPorts(vec![open]));
         assert_eq!(
