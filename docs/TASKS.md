@@ -484,9 +484,16 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
              accento #0B8577 (testo sull'accento #FFFFFF), vivo #0B7A5A, avviso #B45309,
              stop #C62828, sfumatura barra 90deg #0B8577 > #22C3A8
       Le bozze sono nella canvas "Netward GUI: look options"
-- [ ] T9.2 Modulo `theme` nella GUI: colori, raggi, ombre, spaziature (`Style`/`Visuals`),
-      font incorporati (licenza libera, da annotare in THIRD-PARTY-LICENSES), applicati a
-      ogni avvio; nessuna nuova dipendenza
+- [ ] T9.2a Preferenze con due schede (selettore in alto, sempre visibile): "Applicazione"
+      (lingua; in seguito tema e altre preferenze dell'app) e "Scansione" (timeout, thread,
+      porte, rilevamento, tentativi extra, tabella ARP). Applica/Annulla valgono per entrambe;
+      la scheda scelta si ricorda solo durante la sessione. Il campo "Porte di rilevamento"
+      non deve essere troncato
+- [ ] T9.2b Modulo `theme` nella GUI: colori, raggi, ombre, spaziature (`Style`/`Visuals`),
+      font incorporati (`assets/fonts/`, gia nel repository: Inter Regular/SemiBold e
+      JetBrains Mono Regular, sottoinsieme OFL; licenze in `licenses/`), applicati a ogni
+      avvio; tema Automatico/Scuro/Chiaro (campo `theme` nelle impostazioni, selettore nella
+      scheda "Applicazione"); nessuna nuova dipendenza
 - [ ] T9.3 Barre e controlli: menu, barra IP, pulsanti Start (principale) e Stop (secondario),
       barra di avanzamento, interruttore "Solo host vivi", ricerca, menu Colonne, barra di
       stato (messaggi con icona/colore secondo la gravita, non tutto rosso)
@@ -495,12 +502,13 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       alzano la riga; altezza riga e padding piu generosi; stato come "pillola" con punto
       colorato; indicatore di ordinamento disegnato (il font non ha le frecce); righe
       "dead" attenuate; ombreggiatura alternata
-- [ ] T9.5 Finestre Preferenze ed Esporta con lo stesso stile; campo "Porte di rilevamento"
-      non troncato; suggerimenti (hint) leggibili
-- [ ] T9.6 Memorizzare dimensione (e posizione, e stato massimizzato) della finestra nel file
-      delle impostazioni e ripristinarle all'avvio; verificare che la finestra entri in uno
-      schermo disponibile (altrimenti ridurre/riposizionare); senza nuove dipendenze
-      (non usare la funzione `persistence` di eframe)
+- [ ] T9.5 Finestre Preferenze ed Esporta con lo stesso stile; suggerimenti (hint) leggibili
+- [ ] T9.6 Memorizzare dimensione e stato massimizzato della finestra nel file delle
+      impostazioni e ripristinarli all'avvio; verificare che la dimensione entri nello
+      schermo (altrimenti ridurla), con una dimensione minima; senza nuove dipendenze (non
+      usare la funzione `persistence` di eframe). La POSIZIONE non si salva: egui non espone
+      dove sono i monitor, quindi non si puo sapere se una posizione salvata e ancora
+      visibile (schermo scollegato); la sceglie il sistema operativo
 - [ ] T9.7 Larghezze delle colonne ricordate tra le sessioni (vedi T6.4)
 - [ ] T9.8 Ordinamento predefinito con gli host vivi in cima; filtro "solo vivi" ben visibile
 - [ ] T9.9 macOS 27: se MAC e Vendor sono vuoti per tutti gli host vivi, avviso con il comando
