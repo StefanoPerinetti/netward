@@ -494,15 +494,34 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       JetBrains Mono Regular, sottoinsieme OFL; licenze in `licenses/`), applicati a ogni
       avvio; tema Automatico/Scuro/Chiaro (campo `theme` nelle impostazioni, selettore nella
       scheda "Applicazione"); nessuna nuova dipendenza
-- [ ] T9.3 Barre e controlli: menu, barra IP, pulsanti Start (principale) e Stop (secondario),
-      barra di avanzamento, interruttore "Solo host vivi", ricerca, menu Colonne, barra di
-      stato (messaggi con icona/colore secondo la gravita, non tutto rosso)
-- [ ] T9.4 Tabella: celle su una sola riga con testo troncato con "..." e tooltip con il testo
-      completo (`Label::truncate` + `on_hover_text`): oggi alcune colonne vanno a capo e
-      alzano la riga; altezza riga e padding piu generosi; stato come "pillola" con punto
-      colorato; indicatore di ordinamento disegnato (il font non ha le frecce); righe
-      "dead" attenuate; ombreggiatura alternata
-- [ ] T9.5 Finestre Preferenze ed Esporta con lo stesso stile; suggerimenti (hint) leggibili
+- [ ] T9.3 Barre e controlli (nuovo modulo `widgets.rs` per i componenti disegnati a mano):
+      etichette piccole sopra i campi IP (carattere a spaziatura fissa); Start in evidenza
+      (pieno, colore accento) e Stop secondario (contorno, colore errore); barra di
+      avanzamento sottile (6 pt, angoli arrotondati, riempimento con sfumatura) con
+      percentuale e conteggio a destra, al posto di `ProgressBar`; interruttore al posto
+      della casella "Solo host vivi"; campo di ricerca con testo suggerimento invece
+      dell'etichetta "Cerca:". Solo aspetto: nessuna logica nuova
+- [ ] T9.3b Gravita dei messaggi di stato (info, avviso, errore) con pallino colorato nella
+      barra di stato: oggi `status_message` e una stringa unica, dello stesso colore per
+      tutti (errore), scritta in una quindicina di punti e unita quando ce ne sono piu di
+      uno (vince la gravita maggiore). Avviso: concorrenza ridotta; info: esportazione
+      riuscita; errore: il resto
+- [x] T9.4a Celle su una riga con "..." e tooltip solo se troncate (fatto)
+- [ ] T9.4b Tabella: righe piu alte (circa 30 pt) e intestazione (circa 36 pt) con sfondo
+      proprio, testo piccolo in maiuscolo e attenuato, colonna ordinata in colore accento con
+      freccia (U+25B2/U+25BC, presenti nei font incorporati); stato come "pillola" con
+      punto colorato (vivo/morto/errore); IP, RTT, porte, MAC e banner a spaziatura fissa;
+      tabella dentro una scheda con bordo e angoli arrotondati; linee verticali tra le
+      colonne molto piu leggere; l'etichetta italiana della colonna "Ip" diventa "IP"
+      (l'identificatore stabile `name()` NON cambia)
+- [ ] T9.5 Finestre Preferenze ed Esporta con lo stesso stile: campi numerici tutti della
+      stessa larghezza, titolo di sezione vero per "Rilevamento degli host", Applica come
+      pulsante principale e Annulla secondario, campo "Porte di rilevamento" abbastanza
+      largo da non tagliare i valori predefiniti (finestra circa 520 pt), finestra non
+      comprimibile; suggerimenti (hint) leggibili
+- [ ] T9.10 (opzionale, a rischio) Barra del titolo integrata su macOS (contenuto a tutta
+      finestra e titolo trasparente) con lo spazio per i tre pulsanti del sistema; Windows
+      e Linux restano con la barra nativa. Da fare solo se il resto e a posto
 - [ ] T9.6 Memorizzare dimensione e stato massimizzato della finestra nel file delle
       impostazioni e ripristinarli all'avvio; verificare che la dimensione entri nello
       schermo (altrimenti ridurla), con una dimensione minima; senza nuove dipendenze (non
