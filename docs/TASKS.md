@@ -494,7 +494,7 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       JetBrains Mono Regular, sottoinsieme OFL; licenze in `licenses/`), applicati a ogni
       avvio; tema Automatico/Scuro/Chiaro (campo `theme` nelle impostazioni, selettore nella
       scheda "Applicazione"); nessuna nuova dipendenza
-- [ ] T9.3 Barre e controlli (nuovo modulo `widgets.rs` per i componenti disegnati a mano):
+- [x] T9.3 Barre e controlli (fatto, con ritocco T9.3c) (nuovo modulo `widgets.rs` per i componenti disegnati a mano):
       etichette piccole sopra i campi IP (carattere a spaziatura fissa); Start in evidenza
       (pieno, colore accento) e Stop secondario (contorno, colore errore); barra di
       avanzamento sottile (6 pt, angoli arrotondati, riempimento con sfumatura) con
