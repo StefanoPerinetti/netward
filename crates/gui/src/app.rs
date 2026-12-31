@@ -1057,6 +1057,10 @@ impl App {
                 let mut table = TableBuilder::new(ui)
                     .striped(true)
                     .resizable(true)
+                    // T9.4b-C0: center the cell contents vertically. The
+                    // default cell layout is top-down, which sticks the text
+                    // to the top of the 30 pt rows and the 36 pt header.
+                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                     // Il corpo della tabella occupa tutta l'altezza disponibile
                     // invece di restringersi al numero di righe: egui_extras 0.29
                     // passa questa opzione alla ScrollArea verticale interna, che
