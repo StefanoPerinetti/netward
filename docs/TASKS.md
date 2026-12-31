@@ -507,7 +507,7 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       uno (vince la gravita maggiore). Avviso: concorrenza ridotta; info: esportazione
       riuscita; errore: il resto
 - [x] T9.4a Celle su una riga con "..." e tooltip solo se troncate (fatto)
-- [ ] T9.4b Tabella: righe piu alte (circa 30 pt) e intestazione (circa 36 pt) con sfondo
+- [x] T9.4b Tabella (fatto in passi A, B, C0, C, D, D2, E; accento chiaro #087868): righe piu alte (circa 30 pt) e intestazione (circa 36 pt) con sfondo
       proprio, testo piccolo in maiuscolo e attenuato, colonna ordinata in colore accento con
       freccia (U+25B2/U+25BC, presenti nei font incorporati); stato come "pillola" con
       punto colorato (vivo/morto/errore); IP, RTT, porte, MAC e banner a spaziatura fissa;
