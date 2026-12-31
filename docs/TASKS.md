@@ -441,11 +441,15 @@ Motivo: per provare Windows e Linux nelle VM serve la VPN, e con la VPN attiva 6
 di `fetchers/ping.rs` falliscono (l'indirizzo non instradabile 192.0.2.1 viene
 instradato nella VPN e risponde).
 
-- [ ] T8.1 Indagine: elenco dei test che dipendono dalla rete reale (ping verso
-      192.0.2.1, ecc.) e come renderli deterministici (indirizzo che non risponde
-      garantito in locale, oppure sonda iniettabile nel test)
-- [ ] T8.2 I 6 test di `ping.rs` non dipendono piu dalla VPN
-- [ ] T8.3 Altri test sensibili ai tempi o alla macchina (verifica a 30 esecuzioni)
+- [x] T8.1 Indagine (report approvato): 9 test di `ping.rs` usano 192.0.2.1 aspettandosi
+      Dead (+1 che lo usa per sbaglio, riga 632); altri con 192.0.2.1: `ports.rs`,
+      `mac.rs`, `vendor.rs`. Scelta: sonda iniettabile interna (`pub(crate)`, senza
+      toccare l'API congelata) e niente indirizzi "silenziosi" (non esistono in locale)
+- [ ] T8.2 `ping.rs`: sonda iniettabile; i 10 test con 192.0.2.1 usano sonde finte
+      (finestre registrate, cancellazione deterministica); un solo test reale `#[ignore]`
+- [ ] T8.3 Stesso trattamento per `ports.rs:299`, `mac.rs:459`, `vendor.rs:411`; soglie
+      temporali fragili (`banner.rs`, `scanner.rs`, `worker.rs`, ctrl_c di `cli.rs`);
+      verifica a 30 esecuzioni
 - [ ] T8.4 Lettura della tabella ARP: mutex e cancellazione (fino a 2 s non osservati,
       vedi note); `--arp-stdin` (T6.11d)
 - [ ] T8.5 Avviso `actions/checkout`, permessi minimi, eventuale cache di `cargo`
