@@ -51,7 +51,7 @@ Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
 - state.rs non importa egui/eframe: solo logica pura e testabile.
 - app.rs disegna soltanto: niente logica di filtro, ordinamento, validazione o I/O.
 - update() non deve mai bloccare: niente sleep, recv bloccanti, rete, disco pesante.
-- Usa solo API di egui/eframe/egui_extras della versione in Cargo.toml (0.29).
+- Usa solo API di egui/eframe/egui_extras della versione in Cargo.toml (0.38.1; versione esatta in Cargo.lock).
   Se non sei sicuro di una firma, chiedi un esempio.
 - Importa egui_extras::Column come TableColumn (esiste gia state::Column).
 
