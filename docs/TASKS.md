@@ -471,8 +471,19 @@ predefinito di egui, senza nessuna personalizzazione: campi e pulsanti essenzial
 spazio tra gli elementi. Si vuole un'interfaccia piu bella, accattivante e tecnologica.
 Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
 
-- [ ] T9.1 Scelta del look (palette, font, forma dei componenti) dalle bozze; decisione
-      su tema scuro/chiaro (solo uno, oppure Automatico/Scuro/Chiaro nelle Preferenze)
+- [x] T9.1 Look scelto (2026-12-31): due temi, scuro e chiaro, con i colori dell'icona
+      (sfondo blu-petrolio, accento verde acqua `#2EE6C4`); selezione "Tema: Automatico /
+      Scuro / Chiaro" nelle Preferenze (Automatico segue il sistema). Font: Inter (testo) e
+      JetBrains Mono (IP, MAC, porte, banner). Palette:
+      scuro  bg #07131C, barre #0A1A26, scheda #0E2231, campo #08151F, intestazione #0B1C29,
+             bordo #1B3B4F, testo #E4F1F2, attenuato #8FB0BA, host dead #7396A1,
+             accento #2EE6C4 (testo sull'accento #03221D), vivo #3DE0A8, avviso #FBBF24,
+             stop #FF8A80, sfumatura barra 90deg #14A08C > #2EE6C4 > #7CF5DE
+      chiaro bg #EAF3F4, barre e schede #FFFFFF, campo #F1F7F8, intestazione #F0F6F7,
+             bordo #D3E2E5, testo #0F2430, attenuato #4F6B77, host dead #5F7884,
+             accento #0B8577 (testo sull'accento #FFFFFF), vivo #0B7A5A, avviso #B45309,
+             stop #C62828, sfumatura barra 90deg #0B8577 > #22C3A8
+      Le bozze sono nella canvas "Netward GUI: look options"
 - [ ] T9.2 Modulo `theme` nella GUI: colori, raggi, ombre, spaziature (`Style`/`Visuals`),
       font incorporati (licenza libera, da annotare in THIRD-PARTY-LICENSES), applicati a
       ogni avvio; nessuna nuova dipendenza
