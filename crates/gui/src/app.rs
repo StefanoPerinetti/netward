@@ -867,7 +867,7 @@ impl App {
                     egui::TextEdit::singleline(&mut self.start_ip)
                         .font(egui::TextStyle::Monospace)
                         .desired_width(170.0)
-                        .min_size(egui::vec2(170.0, 32.0)),
+                        .min_size(egui::vec2(170.0, 34.0)),
                 );
             });
             // End IP: same layout.
@@ -886,13 +886,16 @@ impl App {
                     egui::TextEdit::singleline(&mut self.end_ip)
                         .font(egui::TextStyle::Monospace)
                         .desired_width(170.0)
-                        .min_size(egui::vec2(170.0, 32.0)),
+                        .min_size(egui::vec2(170.0, 34.0)),
                 );
             });
             // Start/Stop on the right (flexible space before them). Added in
             // reverse visual order inside the right-to-left layout: Stop
-            // rightmost, then Start to its left.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // rightmost, then Start to its left. The block is added after the
+            // IP fields, so the row has already grown to their height, and
+            // `Align::BOTTOM` puts the buttons' bottom edge on the fields'
+            // bottom edge (T9.3 fix; `Align::Center` left them ~18 pt higher).
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::BOTTOM), |ui| {
                 if widgets::danger_outline_button(ui, &i18n::tr("gui_scan_stop"), can_stop)
                     .clicked()
                 {
@@ -904,13 +907,16 @@ impl App {
                 }
             });
         });
-        // Thin progress bar with percentage and count on the right.
+        // Thin progress bar with percentage and count on the right. The
+        // reserved text is the widest the trailing text can be, so the bar
+        // keeps a stable width while the scan progresses (T9.3 fix).
         let done = self.state.done;
         let total = self.state.total;
         widgets::progress_bar(
             ui,
             progress_fraction(done, total),
             &widgets::progress_trailing_text(done, total),
+            &widgets::progress_reserved_text(total),
         );
     }
 

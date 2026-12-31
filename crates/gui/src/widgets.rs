@@ -42,8 +42,10 @@ const BUTTON_CORNER_RADIUS: f32 = 8.0;
 pub fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let p = theme::palette(ui.visuals().dark_mode);
     // Measure the label so the whole row (switch + label) becomes one
-    // clickable area.
-    let body_font = egui::FontId::proportional(ui.text_style_height(&egui::TextStyle::Body));
+    // clickable area. The font comes from the theme's Body text style:
+    // `text_style_height` returns a row height, not a font size, which
+    // would draw the label larger than the rest of the GUI (T9.3 fix).
+    let body_font = egui::TextStyle::Body.resolve(ui.style());
     let label_galley =
         ui.painter()
             .layout_no_wrap(label.to_owned(), body_font, ui.visuals().text_color());
@@ -111,20 +113,32 @@ pub fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Res
 }
 
 /// A thin progress bar (T9.3): a 6 pt bar with rounded corners on the left
-/// (taking all the available width minus the text) and `trailing_text` on the
-/// right in a small monospace font, muted color. The bar background is `field`
-/// with a `border` stroke; the fill is a solid accent over `fraction`
-/// (clamped to 0..=1, NaN treated as 0). The row has a fixed height so the
-/// layout below does not jump.
-pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, trailing_text: &str) {
+/// (taking all the available width minus the reserved text space) and
+/// `trailing_text` on the right in a small monospace font, muted color. The
+/// bar background is `field` with a `border` stroke; the fill is a solid
+/// accent over `fraction` (clamped to 0..=1, NaN treated as 0). The row has a
+/// fixed height so the layout below does not jump.
+///
+/// `reserved_text` is the widest string the trailing text can be (see
+/// [`progress_reserved_text`]): its measured width decides where the bar
+/// ends, so the bar does not change width when the trailing text changes.
+/// The real `trailing_text` stays right-aligned inside that reserved space.
+pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, trailing_text: &str, reserved_text: &str) {
     let p = theme::palette(ui.visuals().dark_mode);
     let font_id = egui::FontId::monospace(11.0);
+    // Width reserved for the text: measured on the widest possible string,
+    // so the bar keeps a stable width while the scan progresses.
+    let reserved_galley =
+        ui.painter()
+            .layout_no_wrap(reserved_text.to_owned(), font_id.clone(), p.muted);
+    let reserved_width = reserved_galley.size().x;
+    // The real trailing text, right-aligned inside the reserved space.
     let text_galley = ui
         .painter()
         .layout_no_wrap(trailing_text.to_owned(), font_id, p.muted);
     let text_width = text_galley.size().x;
     let total_width = ui.available_width();
-    let bar_width = (total_width - text_width - PROGRESS_TEXT_GAP).max(0.0);
+    let bar_width = (total_width - reserved_width - PROGRESS_TEXT_GAP).max(0.0);
     let (rect, _) = ui.allocate_at_least(
         egui::vec2(total_width, PROGRESS_ROW_HEIGHT),
         egui::Sense::hover(),
@@ -152,7 +166,7 @@ pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, trailing_text: &str) {
         ui.painter()
             .rect_filled(fill_rect, BAR_CORNER_RADIUS, p.accent);
     }
-    // Trailing text on the right, vertically centered.
+    // Trailing text on the right (right-aligned), vertically centered.
     let text_pos = egui::pos2(
         rect.max.x - text_width,
         rect.center().y - text_galley.size().y / 2.0,
@@ -196,6 +210,15 @@ pub fn progress_trailing_text(done: usize, total: usize) -> String {
     let fraction = (done as f32 / total as f32).clamp(0.0, 1.0);
     let percent = (fraction * 100.0).round() as usize;
     format!("{percent}%  {done} / {total}")
+}
+
+/// Widest possible trailing text for a scan of `total` hosts (T9.3 fix):
+/// `progress_trailing_text(total, total)`, i.e. "100%  {total} / {total}"
+/// ("0%  0 / 0" when `total == 0`). [`progress_bar`] measures this string to
+/// reserve a stable amount of space for the text, so the bar does not change
+/// width while the scan progresses. Pure function.
+pub fn progress_reserved_text(total: usize) -> String {
+    progress_trailing_text(total, total)
 }
 
 /// Sanitizes the progress fraction for drawing: clamps to 0..=1 and maps NaN
@@ -249,6 +272,16 @@ mod tests {
     }
 
     #[test]
+    fn progress_reserved_text_zero_total() {
+        assert_eq!(progress_reserved_text(0), "0%  0 / 0");
+    }
+
+    #[test]
+    fn progress_reserved_text_full() {
+        assert_eq!(progress_reserved_text(254), "100%  254 / 254");
+    }
+
+    #[test]
     fn sanitize_fraction_clamps_and_handles_nan() {
         assert_eq!(sanitize_fraction(0.5), 0.5);
         assert_eq!(sanitize_fraction(-1.0), 0.0);
@@ -286,7 +319,7 @@ mod tests {
     #[test]
     fn progress_bar_renders_without_panic() {
         egui::__run_test_ui(|ui| {
-            progress_bar(ui, 0.5, "50%  1 / 2");
+            progress_bar(ui, 0.5, "50%  1 / 2", "100%  2 / 2");
         });
     }
 
