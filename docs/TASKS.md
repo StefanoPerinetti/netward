@@ -481,8 +481,8 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
              stop #FF8A80, sfumatura barra 90deg #14A08C > #2EE6C4 > #7CF5DE
       chiaro bg #EAF3F4, barre e schede #FFFFFF, campo #F1F7F8, intestazione #F0F6F7,
              bordo #D3E2E5, testo #0F2430, attenuato #4F6B77, host dead #5F7884,
-             accento #0B8577 (testo sull'accento #FFFFFF), vivo #0B7A5A, avviso #B45309,
-             stop #C62828, sfumatura barra 90deg #0B8577 > #22C3A8
+             accento #087868 (testo sull'accento #FFFFFF), vivo #0B7A5A, avviso #B45309,
+             stop #C62828, sfumatura barra 90deg #087868 > #22C3A8
       Le bozze sono nella canvas "Netward GUI: look options"
 - [ ] T9.2a Preferenze con due schede (selettore in alto, sempre visibile): "Applicazione"
       (lingua; in seguito tema e altre preferenze dell'app) e "Scansione" (timeout, thread,
