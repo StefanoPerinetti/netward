@@ -4,9 +4,9 @@
 
 use crate::settings::{self, Settings};
 use crate::state::{
-    build_target_string, cell_text, concurrency_warning, AppState, Column, Preferences, ScanPhase,
-    SortDir, StatusSeverity, ALL_COLUMNS, MAX_RETRIES, MAX_RETRY_TIMEOUT_MS, MAX_THREADS,
-    MIN_RETRIES, MIN_RETRY_TIMEOUT_MS, MIN_THREADS,
+    build_target_string, cell_text, concurrency_warning, status_kind, AppState, Column,
+    Preferences, ScanPhase, SortDir, StatusSeverity, ALL_COLUMNS, MAX_RETRIES,
+    MAX_RETRY_TIMEOUT_MS, MAX_THREADS, MIN_RETRIES, MIN_RETRY_TIMEOUT_MS, MIN_THREADS,
 };
 use crate::theme::{self, ThemeChoice};
 use crate::widgets;
@@ -68,7 +68,7 @@ fn column_def(col: Column, is_last: bool) -> TableColumn {
     } else {
         match col {
             Column::Ip => TableColumn::initial(130.0).at_least(60.0),
-            Column::Status => TableColumn::initial(70.0).at_least(50.0),
+            Column::Status => TableColumn::initial(96.0).at_least(80.0),
             Column::Rtt => TableColumn::initial(80.0).at_least(50.0),
             Column::Hostname => TableColumn::initial(220.0).at_least(80.0),
             Column::Ports => TableColumn::initial(120.0).at_least(60.0),
@@ -1107,6 +1107,20 @@ impl App {
                             for &col in &columns {
                                 let text = cell_text(&self.state.rows[idx], col);
                                 row.col(|ui| {
+                                    // Status pill (T9.4b-C): the Status cell
+                                    // is a capsule badge drawn by
+                                    // `widgets::status_pill` (the color comes
+                                    // from the palette, the text is measured,
+                                    // never truncated). The other columns
+                                    // keep the plain label below.
+                                    if col == Column::Status {
+                                        widgets::status_pill(
+                                            ui,
+                                            status_kind(&self.state.rows[idx]),
+                                            &text,
+                                        );
+                                        return;
+                                    }
                                     // Virtualized rows have a fixed height
                                     // (30.0): a cell whose text wraps would
                                     // overflow its row, so every cell is
@@ -1845,6 +1859,12 @@ mod tests {
         assert_eq!(
             column_def(Column::Ip, false),
             TableColumn::initial(130.0).at_least(60.0)
+        );
+        // Status, when not last: the pill (T9.4b-C) needs more room, so
+        // initial width 96 with a minimum of 80.
+        assert_eq!(
+            column_def(Column::Status, false),
+            TableColumn::initial(96.0).at_least(80.0)
         );
         assert_eq!(
             column_def(Column::Hostname, false),

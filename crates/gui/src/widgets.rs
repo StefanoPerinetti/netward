@@ -6,6 +6,7 @@
 //! logic they are built from (the knob position, the fraction sanitizing, the
 //! trailing text) are extracted as free functions and unit-tested.
 
+use crate::state::StatusKind;
 use crate::theme;
 use eframe::egui;
 
@@ -29,6 +30,13 @@ const BUTTON_MIN_WIDTH: f32 = 96.0;
 const BUTTON_MIN_HEIGHT: f32 = 34.0;
 /// Corner radius of the primary and danger buttons (points, T9.3).
 const BUTTON_CORNER_RADIUS: f32 = 8.0;
+/// Status pill geometry (points, T9.4b-C): height and corner radius (half
+/// the height, for a full capsule), horizontal padding, dot diameter and
+/// the gap between the dot and the text.
+const PILL_HEIGHT: f32 = 20.0;
+const PILL_PADDING: f32 = 8.0;
+const PILL_DOT_DIAMETER: f32 = 6.0;
+const PILL_DOT_GAP: f32 = 6.0;
 
 /// A toggle switch (T9.3): a 34x20 pt track with fully rounded corners and a
 /// 16 pt circular knob that slides with `Context::animate_bool_responsive`.
@@ -199,6 +207,56 @@ pub fn danger_outline_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> eg
     ui.add_enabled(enabled, button)
 }
 
+/// A status pill (T9.4b-C): a capsule badge for the Status column of the
+/// results table. The color comes from the palette (Alive = `alive`,
+/// Dead = `dead`, Error = `error`): the capsule fill is the status color
+/// dimmed in gamma space (16%), the dot and the small text are the full
+/// status color. The width is measured on the text (`layout_no_wrap`), so
+/// the text is never truncated. A labeled `Label` widget info is
+/// registered for accessibility.
+pub fn status_pill(ui: &mut egui::Ui, kind: StatusKind, text: &str) -> egui::Response {
+    let p = theme::palette(ui.visuals().dark_mode);
+    let color = match kind {
+        StatusKind::Alive => p.alive,
+        StatusKind::Dead => p.dead,
+        StatusKind::Error => p.error,
+    };
+    // Measure the text with the Small style: the pill grows with the text.
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(pill_width(galley.size().x), PILL_HEIGHT),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text));
+    if ui.is_rect_visible(rect) {
+        // Capsule background: the status color dimmed in gamma space.
+        ui.painter()
+            .rect_filled(rect, PILL_HEIGHT / 2.0, color.gamma_multiply(0.16));
+        // Solid dot (6 pt diameter) after the left padding.
+        let dot_center = egui::pos2(
+            rect.min.x + PILL_PADDING + PILL_DOT_DIAMETER / 2.0,
+            rect.center().y,
+        );
+        ui.painter()
+            .circle_filled(dot_center, PILL_DOT_DIAMETER / 2.0, color);
+        // Small text after the dot and the gap, vertically centered.
+        let text_pos = egui::pos2(
+            rect.min.x + PILL_PADDING + PILL_DOT_DIAMETER + PILL_DOT_GAP,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(text_pos, galley, color);
+    }
+    response
+}
+
+/// Total width of the status pill for a text of `text_width` points
+/// (T9.4b-C): horizontal padding on both sides, the dot and the gap
+/// between the dot and the text. Pure function.
+pub fn pill_width(text_width: f32) -> f32 {
+    PILL_PADDING * 2.0 + PILL_DOT_DIAMETER + PILL_DOT_GAP + text_width
+}
+
 /// Trailing text of the progress bar, e.g. "62%  158 / 254" (T9.3). Pure
 /// function: `total == 0` gives "0%  0 / 0" (never divides by zero). The
 /// percentage is the rounded value of the same fraction the bar draws
@@ -335,5 +393,21 @@ mod tests {
         egui::__run_test_ui(|ui| {
             let _response = danger_outline_button(ui, "Stop", false);
         });
+    }
+
+    #[test]
+    fn pill_width_is_padding_dot_gap_plus_text() {
+        // padding*2 + dot + gap + text = 8*2 + 6 + 6 + text.
+        assert_eq!(pill_width(0.0), 28.0);
+        assert_eq!(pill_width(40.0), 68.0);
+    }
+
+    #[test]
+    fn status_pill_renders_without_panic_for_each_kind() {
+        for kind in [StatusKind::Alive, StatusKind::Dead, StatusKind::Error] {
+            egui::__run_test_ui(|ui| {
+                let _response = status_pill(ui, kind, "Alive");
+            });
+        }
     }
 }
