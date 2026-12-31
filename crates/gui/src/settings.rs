@@ -38,6 +38,12 @@ pub struct Settings {
     /// validazione avviene al momento dell'uso (`i18n::detect_language`).
     #[serde(default = "default_language")]
     pub language: String,
+    /// Theme chosen by the user (T9.2b): "auto" (follows the system),
+    /// "dark" or "light". Old files without this field load with "auto".
+    /// Unknown values are kept as-is: validation happens at the point of
+    /// use (`theme::ThemeChoice::from_str` maps unknown values to Auto).
+    #[serde(default = "default_theme")]
+    pub theme: String,
     /// Window size and maximized state (T9.6). Flat fields, not a nested
     /// table: the TOML serializer requires values before tables. Old files
     /// without these fields load with the defaults (None, None, false).
@@ -51,6 +57,11 @@ pub struct Settings {
 
 /// Valore predefinito del campo `language`: "auto" (lingua del sistema).
 fn default_language() -> String {
+    "auto".to_string()
+}
+
+/// Default value of the `theme` field (T9.2b): "auto" (system theme).
+fn default_theme() -> String {
     "auto".to_string()
 }
 
@@ -80,6 +91,7 @@ impl Default for Settings {
             retry_timeout_ms: d.retry_timeout_ms,
             arp_detect: d.arp_detect,
             language: default_language(),
+            theme: default_theme(),
             // Window state (T9.6): no size saved, window not maximized.
             window_width: None,
             window_height: None,
@@ -371,6 +383,7 @@ impl Settings {
             retry_timeout_ms: prefs.retry_timeout_ms,
             arp_detect: prefs.arp_detect,
             language: default_language(),
+            theme: default_theme(),
             // Window state (T9.6): defaults, overwritten by `save_settings`.
             window_width: None,
             window_height: None,
@@ -637,6 +650,44 @@ mod tests {
         let (loaded, msg) = load_from(&path);
         assert_eq!(loaded, s);
         assert_eq!(loaded.language, "it");
+        assert!(msg.is_none());
+        cleanup(&dir);
+    }
+
+    /// Old file without the `theme` field (T9.2b): loads with "auto".
+    #[test]
+    fn old_file_without_theme_loads_auto() {
+        let dir = std::env::temp_dir().join(format!(
+            "netward_settings_theme_vecchio_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // File as before T9.2b: no theme field.
+        std::fs::write(&path, "timeout_ms = 500\nthreads = 50\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.theme, "auto");
+        cleanup(&dir);
+    }
+
+    /// TOML round-trip of the `theme` field (T9.2b): the chosen value
+    /// is saved and reloaded unchanged.
+    #[test]
+    fn round_trip_con_theme() {
+        let dir =
+            std::env::temp_dir().join(format!("netward_settings_theme_rt_{}", std::process::id()));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let s = Settings {
+            theme: "light".to_string(),
+            ..Settings::default()
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.theme, "light");
         assert!(msg.is_none());
         cleanup(&dir);
     }

@@ -4,6 +4,7 @@
 mod app;
 mod settings;
 mod state;
+mod theme;
 mod worker;
 
 /// Icona della finestra (Dock su macOS), incorporata nel binario da
@@ -37,7 +38,14 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Netward",
         options,
-        Box::new(|_cc| Ok(Box::new(app::App::new()))),
+        Box::new(|cc| {
+            // T9.2b: install fonts and styles once, then apply the
+            // theme choice loaded from the settings file.
+            theme::install(&cc.egui_ctx);
+            let app = app::App::new();
+            theme::apply_choice(&cc.egui_ctx, app.theme_choice());
+            Ok(Box::new(app))
+        }),
     )
 }
 

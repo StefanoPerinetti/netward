@@ -8,6 +8,7 @@ use crate::state::{
     SortDir, ALL_COLUMNS, MAX_RETRIES, MAX_RETRY_TIMEOUT_MS, MAX_THREADS, MIN_RETRIES,
     MIN_RETRY_TIMEOUT_MS, MIN_THREADS,
 };
+use crate::theme::{self, ThemeChoice};
 use crate::worker::Worker;
 use eframe::egui;
 use egui_extras::{Column as TableColumn, TableBuilder};
@@ -281,6 +282,26 @@ fn language_items() -> Vec<(String, String)> {
     items
 }
 
+/// Entries of the theme selector (T9.2b): Automatic, Dark, Light, with
+/// the labels from the language files. Pure function: tested with
+/// `with_language`.
+fn theme_items() -> Vec<(ThemeChoice, String)> {
+    vec![
+        (ThemeChoice::Auto, i18n::tr("gui_theme_auto")),
+        (ThemeChoice::Dark, i18n::tr("gui_theme_dark")),
+        (ThemeChoice::Light, i18n::tr("gui_theme_light")),
+    ]
+}
+
+/// Label shown by the theme selector for the current choice (T9.2b).
+fn theme_selected_label(choice: ThemeChoice) -> String {
+    match choice {
+        ThemeChoice::Auto => i18n::tr("gui_theme_auto"),
+        ThemeChoice::Dark => i18n::tr("gui_theme_dark"),
+        ThemeChoice::Light => i18n::tr("gui_theme_light"),
+    }
+}
+
 /// Etichetta mostrata dal selettore per l'impostazione corrente: la voce
 /// con codice uguale a `current`, oppure il valore grezzo se sconosciuto
 /// (la validazione avviene al momento dell'uso, in `detect_language`).
@@ -409,6 +430,10 @@ pub struct App {
     /// Caricata dalle impostazioni all'avvio e aggiornata dal selettore
     /// nelle Preferenze; viene salvata con `save_settings`.
     language: String,
+    /// Theme chosen by the user (T9.2b): loaded from the settings file
+    /// at startup and updated by the selector in Preferences; saved by
+    /// `save_settings`.
+    theme: ThemeChoice,
     /// T9.6: last "normal" inner size of the window (not maximized, not
     /// fullscreen, not minimized). Initialized from the settings file and
     /// updated by `track_window_state`; saved by `save_settings`.
@@ -434,6 +459,9 @@ struct LoadedConfig {
     visible_columns: Vec<Column>,
     /// Lingua scelta nel file ("auto" se assente o se il file e illeggibile).
     language: String,
+    /// Theme chosen in the file (T9.2b): raw string, "auto" when the
+    /// file is missing or unreadable.
+    theme: String,
     /// Window size and maximized state (T9.6): None/None/false when the
     /// file is missing or unreadable.
     window_width: Option<f32>,
@@ -455,6 +483,8 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
     let mut visible_columns = Settings::default().columns();
     // Lingua (T7.5): "auto" finche un file di impostazioni non dice altro.
     let mut language = "auto".to_string();
+    // Theme (T9.2b): "auto" until a settings file says otherwise.
+    let mut theme = "auto".to_string();
     // Window state (T9.6): defaults until a settings file says otherwise.
     let mut window_width = None;
     let mut window_height = None;
@@ -474,6 +504,7 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
         start_ip = s.start_ip;
         end_ip = s.end_ip;
         language = s.language;
+        theme = s.theme;
         window_width = s.window_width;
         window_height = s.window_height;
         window_maximized = s.window_maximized;
@@ -488,6 +519,7 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
         only_alive,
         visible_columns,
         language,
+        theme,
         window_width,
         window_height,
         window_maximized,
@@ -599,6 +631,7 @@ impl App {
             prefs_error: String::new(),
             prefs_tab: PrefsTab::default(),
             language: loaded.language,
+            theme: ThemeChoice::from_str(&loaded.theme),
             last_normal_size: initial_size,
             window_maximized: loaded.window_maximized,
             window_fit_checked: false,
@@ -623,6 +656,8 @@ impl App {
             &self.state.visible_columns,
         );
         s.language = self.language.clone();
+        // Theme (T9.2b): the chosen theme, like the language above.
+        s.theme = self.theme.as_str().to_string();
         // Window state (T9.6): the last "normal" size and the maximized
         // flag. No other setting value is touched here.
         s.window_width = Some(self.last_normal_size.0);
@@ -789,6 +824,24 @@ impl App {
         self.save_settings();
     }
 
+    /// The theme choice loaded from the settings file (T9.2b). `main`
+    /// applies it to the egui context right after creating the App.
+    pub fn theme_choice(&self) -> ThemeChoice {
+        self.theme
+    }
+
+    /// Applies the theme chosen in Preferences (T9.2b): updates
+    /// `theme`, applies it to the egui context immediately and saves
+    /// the settings (like the language: Cancel does not undo it).
+    fn set_theme(&mut self, ctx: &egui::Context, choice: ThemeChoice) {
+        if self.theme == choice {
+            return;
+        }
+        self.theme = choice;
+        theme::apply_choice(ctx, choice);
+        self.save_settings();
+    }
+
     /// Pannello superiore: campi IP, pulsanti Avvia/Ferma e avanzamento.
     fn show_top_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let phase = self.state.phase;
@@ -876,6 +929,9 @@ impl App {
         let sort = self.state.sort;
         // Il colore va letto prima: TableBuilder tiene ui borrowato mutabilmente.
         let text_color = ui.style().visuals.text_color();
+        // Palette for the semantic colors (T9.2b): read before the
+        // closures borrow `ui`.
+        let palette = theme::palette(ui.visuals().dark_mode);
         // Clic sull'intestazione raccolto qui e applicato dopo la tabella,
         // per non borroware state mutabilmente dentro la closure.
         let mut sort_click: Option<Column> = None;
@@ -946,11 +1002,7 @@ impl App {
                         body.rows(18.0, view.len(), |mut row| {
                             let idx = view[row.index()];
                             let alive = self.state.rows[idx].is_alive();
-                            let color = if alive {
-                                text_color
-                            } else {
-                                egui::Color32::GRAY
-                            };
+                            let color = if alive { text_color } else { palette.dead };
                             for &col in &columns {
                                 let text = cell_text(&self.state.rows[idx], col);
                                 row.col(|ui| {
@@ -981,6 +1033,8 @@ impl App {
     fn show_bottom_panel(&mut self, ui: &mut egui::Ui) {
         let shown = self.state.view().len();
         let total = self.state.rows.len();
+        // Error color from the palette (T9.2b), not a fixed red.
+        let error_color = theme::palette(ui.visuals().dark_mode).error;
         ui.horizontal(|ui| {
             ui.label(i18n::tr_args(
                 "gui_status_shown",
@@ -995,9 +1049,7 @@ impl App {
                 // message (errors, warnings) would wrap and push the table
                 // up, so it is truncated to one line with "...". The full
                 // text shows as a tooltip on hover, only when elided.
-                ui.add(
-                    egui::Label::new(egui::RichText::new(msg).color(egui::Color32::RED)).truncate(),
-                );
+                ui.add(egui::Label::new(egui::RichText::new(msg).color(error_color)).truncate());
             }
         });
     }
@@ -1226,6 +1278,27 @@ impl App {
                                     }
                                 });
                         });
+                        // T9.2b: theme selector, applied and saved
+                        // immediately (like the language; Cancel does
+                        // not undo it). Fixed id: changing language
+                        // does not change the widget identity.
+                        let theme_items = theme_items();
+                        let theme_selected = theme_selected_label(self.theme);
+                        ui.horizontal(|ui| {
+                            ui.label(i18n::tr("gui_prefs_theme"));
+                            egui::ComboBox::from_id_salt("prefs_theme")
+                                .selected_text(theme_selected)
+                                .show_ui(ui, |ui| {
+                                    for (choice, label) in &theme_items {
+                                        if ui
+                                            .selectable_label(self.theme == *choice, label)
+                                            .clicked()
+                                        {
+                                            self.set_theme(ctx, *choice);
+                                        }
+                                    }
+                                });
+                        });
                     }
                     // T9.2a: "Scanning" tab, all the scan fields in a
                     // two-column grid (label, control) with generous
@@ -1303,7 +1376,9 @@ impl App {
                 // Error and Apply/Cancel below the tabs: they apply to
                 // both tabs (T9.2a).
                 if !self.prefs_error.is_empty() {
-                    ui.label(egui::RichText::new(&self.prefs_error).color(egui::Color32::RED));
+                    // Error color from the palette (T9.2b).
+                    let error_color = theme::palette(ui.visuals().dark_mode).error;
+                    ui.label(egui::RichText::new(&self.prefs_error).color(error_color));
                 }
                 ui.horizontal(|ui| {
                     if ui.button(i18n::tr("gui_prefs_apply")).clicked() {
@@ -1536,6 +1611,23 @@ mod tests {
             assert_eq!(language_selected_label("en"), "English");
             // Valore sconosciuto: mostrato com'e (nessun panic).
             assert_eq!(language_selected_label("xx"), "xx");
+        });
+    }
+
+    /// T9.2b: the theme selector entries and labels follow the language.
+    #[test]
+    fn theme_items_labels_follow_the_language() {
+        i18n::with_language("it", || {
+            let items = theme_items();
+            assert_eq!(items.len(), 3);
+            assert_eq!(items[0], (ThemeChoice::Auto, "Automatico".to_string()));
+            assert_eq!(items[1], (ThemeChoice::Dark, "Scuro".to_string()));
+            assert_eq!(items[2], (ThemeChoice::Light, "Chiaro".to_string()));
+            assert_eq!(theme_selected_label(ThemeChoice::Dark), "Scuro");
+        });
+        i18n::with_language("en", || {
+            assert_eq!(theme_selected_label(ThemeChoice::Auto), "Automatic");
+            assert_eq!(theme_selected_label(ThemeChoice::Light), "Light");
         });
     }
 
@@ -1977,6 +2069,28 @@ mod tests {
     fn with_config_path_senza_file_language_auto() {
         let app = App::with_config_path(None);
         assert_eq!(app.language, "auto");
+    }
+
+    /// T9.2b: the theme choice is loaded from the settings file; an
+    /// unknown or missing value becomes Auto, never an error.
+    #[test]
+    fn theme_choice_loaded_from_file() {
+        let dir = std::env::temp_dir().join(format!("netward_theme_app_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "theme = \"dark\"\n").unwrap();
+        let app = App::with_config_path(Some(path.clone()));
+        assert_eq!(app.theme_choice(), ThemeChoice::Dark);
+        // Unknown value: Auto, no error.
+        std::fs::write(&path, "theme = \"xx\"\n").unwrap();
+        let app = App::with_config_path(Some(path.clone()));
+        assert_eq!(app.theme_choice(), ThemeChoice::Auto);
+        // Missing field: Auto.
+        std::fs::write(&path, "timeout_ms = 500\n").unwrap();
+        let app = App::with_config_path(Some(path));
+        assert_eq!(app.theme_choice(), ThemeChoice::Auto);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// T7.8: il messaggio di avvio per un file corrotto e costruito nella
