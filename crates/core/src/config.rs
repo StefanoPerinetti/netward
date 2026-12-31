@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Valore predefinito di `tcp_probe`: il rilevamento TCP e attivo.
 fn default_tcp_probe() -> bool {
@@ -68,6 +69,12 @@ pub struct ScanConfig {
     /// file (output di `arp -an` oppure contenuto di `/proc/net/arp`).
     #[serde(default)]
     pub arp_file: Option<PathBuf>,
+    /// Raw ARP table text provided at runtime: the CLI reads it from stdin
+    /// when `--arp-file -` is used (T8.4-bis). It replaces `arp_file` (the
+    /// CLI sets only one of the two) and is never saved to any settings
+    /// file (`#[serde(skip)]`).
+    #[serde(skip)]
+    pub arp_text: Option<Arc<str>>,
 }
 
 impl Default for ScanConfig {
@@ -83,6 +90,7 @@ impl Default for ScanConfig {
             retry_timeout_ms: default_retry_timeout_ms(),
             arp_detect: default_arp_detect(),
             arp_file: None,
+            arp_text: None,
         }
     }
 }
@@ -217,5 +225,15 @@ mod tests {
             config.arp_file,
             Some(PathBuf::from("/tmp/netward-arp-test.txt"))
         );
+    }
+
+    /// `arp_text` is None by default and never enters serialized output
+    /// (`#[serde(skip)]`): it is runtime data, not a setting (T8.4-bis).
+    #[test]
+    fn arp_text_default_none_and_not_serialized() {
+        let config = ScanConfig::default();
+        assert!(config.arp_text.is_none());
+        let json = serde_json::to_string(&config).expect("serializzazione");
+        assert!(!json.contains("arp_text"));
     }
 }

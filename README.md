@@ -77,7 +77,7 @@ netward 10.0.0.0/24 --show-dead --format json -o results.json
 | `--retries N` | extra attempts for hosts that do not answer | `2` |
 | `--retry-timeout MS` | timeout of the extra attempts | `3000` |
 | `--no-arp` | do not use the ARP table to recognise hosts | off |
-| `--arp-file FILE` | use this ARP table (output of `arp -an` or `/proc/net/arp`) instead of the system's | – |
+| `--arp-file FILE` | use this ARP table (output of `arp -an` or `/proc/net/arp`) instead of the system's; `-` reads it from standard input | – |
 | `-o`, `--output FILE` | save the results; the format is deduced from the extension | – |
 | `--format csv\|json\|txt` | export format | from the extension |
 | `--show-dead` | also show dead hosts and hosts with errors | off |
@@ -127,7 +127,7 @@ Detection is designed for people who look for free addresses: it prefers to repo
 - **The ARP table can be stale.** A host that has just been switched off may stay in the system table for a few minutes and still be reported alive. It only works for hosts on the same local network.
 - **IPv4 only.**
 - **Local network permission (macOS).** The first time you scan from the app, macOS asks whether Netward may access the local network. Allow it, or scans will find nothing (you can change it later in System Settings > Privacy & Security > Local Network).
-- **ARP table on macOS 27.** Apple has restricted reading the ARP table: a program without a recognised identity (such as Netward built from source) sees it empty, so ARP-based detection and the MAC and Vendor columns do not work. The same applies to the programs it launches. Workaround: from Terminal, save the table with `arp -an > /tmp/arp.txt` right after a scan, then run again with `--arp-file /tmp/arp.txt`. Verified: on macOS 26, Windows and Linux the table is read without problems.
+- **ARP table on macOS 27.** Apple has restricted reading the ARP table: a program without a recognised identity (such as Netward built from source) sees it empty, so ARP-based detection and the MAC and Vendor columns do not work. The same applies to the programs it launches. Workaround: from Terminal, pipe the table in: `arp -an | netward 192.168.1.0/24 --arp-file -`. (Or save it with `arp -an > /tmp/arp.txt` and use `--arp-file /tmp/arp.txt`.) For the table to contain the hosts, run a scan first so the system has learned them. Verified: on macOS 26, Windows and Linux the table is read without problems.
 - **Private MAC addresses.** iPhones, iPads and many Macs use a random address for each network: the Vendor column shows `(private/random MAC)` (translated into the interface language) because the manufacturer cannot be derived. Exported files always contain the English text `(private/random MAC)`.
 - **Banners:** plain HTTP and services that speak first (SSH, FTP, SMTP...). HTTPS ports are not probed.
 - **Scan time is dominated by the timeouts of hosts that do not answer.** With the default values a free address costs about 7 seconds (1 + 3 + 3, because of the extra attempts): a `/24` takes about 15 seconds; a `/16` with 200 hosts in parallel takes about 40 minutes, reduced to about five and a half minutes with `--retries 0`.

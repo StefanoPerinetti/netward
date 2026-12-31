@@ -61,6 +61,10 @@ Regole comuni:
   `/proc/net/arp`, riconosciuto dalla prima riga) una volta per percorso; serve
   su macOS 27, dove la tabella di sistema e illeggibile per chi non ha una
   identita riconosciuta (verificato su macOS 27.3; su macOS 26 si legge).
+  `--arp-file -` la legge da stdin (`arp -an | netward ... --arp-file -`): il testo
+  (campo `arp_text` di `ScanConfig`, non serializzato) si legge una volta prima della
+  scansione, massimo 1 MiB; stdin terminale, vuoto o troppo grande = errore e uscita 1.
+  Per un file che si chiama davvero `-` si scrive `./-`.
 - Gli eventi arrivano su un canale tokio mpsc: `HostStarted`, `HostDone`,
   `Progress { done, total }`, `Finished`. `Finished` viene emesso una sola volta.
 - Cancellazione tramite `CancellationToken`: la scansione termina entro circa
@@ -83,7 +87,7 @@ L'export include tutti gli host (vivi e morti), ordinati per IP in modo numerico
 netward [TARGET] [-f FILE] [-p PORTE] [-t MS] [--threads N]
             [-o FILE] [--format csv|json|txt] [--show-dead] [-q]
             [--no-tcp-probe] [--probe-ports PORTE] [--retries N]
-            [--retry-timeout MS] [--no-arp] [--arp-file FILE]
+            [--retry-timeout MS] [--no-arp] [--arp-file FILE|-]
 ```
 
 - Porte: elenco e intervalli, es. `22,80,443` o `1-1024` (default `22,80,443`).

@@ -391,6 +391,62 @@ fn arp_file_valido_scansione_completa() {
         .stdout(predicate::str::contains("127.0.0.1"));
 }
 
+/// `--arp-file -` with empty stdin: exit code 1, like the other validation
+/// errors (invalid timeout, missing ARP file), and the translated message,
+/// before any scan (T8.4-ter).
+#[test]
+fn arp_file_dash_empty_stdin_exits_with_code_1_en() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
+        .args(["127.0.0.1", "-t", "500", "--quiet", "--arp-file", "-"])
+        .write_stdin("")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("empty"))
+        .stdout(predicate::str::is_empty());
+}
+
+/// Same as above in Italian (NETWARD_LANG=it).
+#[test]
+fn arp_file_dash_empty_stdin_exits_with_code_1_it() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .env("NETWARD_LANG", "it")
+        .args(["127.0.0.1", "-t", "500", "--quiet", "--arp-file", "-"])
+        .write_stdin("")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("vuota"))
+        .stdout(predicate::str::is_empty());
+}
+
+/// `--arp-file -` with a valid table on stdin: the scan completes and the
+/// MAC from the input table appears in the output. Deterministic: 127.0.0.1
+/// always answers on the loopback and the inline table replaces the system
+/// one, so no external network is involved.
+#[test]
+fn arp_file_dash_valid_stdin_shows_mac_from_input() {
+    Command::cargo_bin("netward")
+        .expect("binario compilato")
+        .env("NETWARD_LANG", "en")
+        .args([
+            "127.0.0.1",
+            "-p",
+            "22",
+            "-t",
+            "500",
+            "--quiet",
+            "--arp-file",
+            "-",
+        ])
+        .write_stdin("? (127.0.0.1) at 2:0:0:0:0:1 on lo0 ifscope [ethernet]\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("127.0.0.1"))
+        .stdout(predicate::str::contains("02:00:00:00:00:01"));
+}
+
 /// --lang it (T7.4): il messaggio di errore su un target non valido e in
 /// italiano, con il prefisso "errore:".
 #[test]

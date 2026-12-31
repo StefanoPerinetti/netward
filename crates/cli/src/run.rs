@@ -7,8 +7,10 @@ use netward_core::{
     config::ScanConfig, fetchers::default_fetchers, i18n, limits, result::ScanEvent,
     scanner::start_scan, target::parse_targets,
 };
+use std::io::{IsTerminal, Read};
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Esegue la scansione e ritorna il codice di uscita.
@@ -22,10 +24,22 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
     // valori non sensati devono fallire subito, senza perdere risultati.
     validate_numbers(args.timeout, args.threads).map_err(anyhow::Error::msg)?;
     validate_retry_timeout(args.retry_timeout).map_err(anyhow::Error::msg)?;
+    // `--arp-file -` reads the ARP table from stdin: read synchronously,
+    // once, before the scan starts (a real terminal would wait forever
+    // for input). On success only one of the two fields is set.
+    let mut arp_file = args.arp_file.clone();
+    let mut arp_text = None;
+    if arp_file.as_deref() == Some(Path::new("-")) {
+        let is_terminal = std::io::stdin().is_terminal();
+        let text =
+            read_arp_stdin(std::io::stdin().lock(), is_terminal).map_err(anyhow::Error::msg)?;
+        arp_file = None;
+        arp_text = Some(Arc::from(text));
+    }
     // Il file della tabella ARP viene verificato prima di avviare la
     // scansione: un percorso inesistente o non leggibile deve fallire
     // subito, senza perdere risultati.
-    if let Some(path) = &args.arp_file {
+    if let Some(path) = &arp_file {
         check_arp_file(path).map_err(anyhow::Error::msg)?;
     }
     // Il formato di export viene risolto prima di avviare la scansione:
@@ -49,7 +63,8 @@ pub async fn run(args: Args) -> anyhow::Result<i32> {
         retries: args.retries,
         retry_timeout_ms: args.retry_timeout,
         arp_detect: !args.no_arp,
-        arp_file: args.arp_file.clone(),
+        arp_file,
+        arp_text,
         ..ScanConfig::default()
     };
     // default_fetchers garantisce che il ping sia sempre il primo (vedi SPEC).
@@ -207,6 +222,36 @@ fn check_arp_file(path: &Path) -> Result<(), String> {
         )
     })?;
     Ok(())
+}
+
+/// Maximum number of bytes read from stdin for the ARP table (1 MiB),
+/// the same limit as the system `arp` output (T8.4-bis).
+const MAX_ARP_STDIN_BYTES: u64 = 1024 * 1024;
+
+/// Reads the ARP table from stdin (`--arp-file -`, T8.4-bis): synchronous,
+/// once, before the scan starts. `is_terminal` tells whether stdin is a
+/// terminal: in that case reading would wait forever for user input, so
+/// it is an immediate error. At most 1 MiB (`Read::take`); empty or
+/// whitespace-only content is an error (almost certainly a user mistake,
+/// e.g. `arp` that sees an empty table); non-UTF-8 content is converted
+/// lossily. The errors are translated messages.
+fn read_arp_stdin(input: impl Read, is_terminal: bool) -> Result<String, String> {
+    if is_terminal {
+        return Err(i18n::tr("cli_err_arp_stdin_terminal"));
+    }
+    let mut buffer = Vec::new();
+    input
+        .take(MAX_ARP_STDIN_BYTES + 1)
+        .read_to_end(&mut buffer)
+        .map_err(|e| i18n::tr_args("cli_err_arp_stdin_read", &[("error", &e.to_string())]))?;
+    if buffer.len() as u64 > MAX_ARP_STDIN_BYTES {
+        return Err(i18n::tr("cli_err_arp_stdin_too_big"));
+    }
+    let text = String::from_utf8_lossy(&buffer).into_owned();
+    if text.trim().is_empty() {
+        return Err(i18n::tr("cli_err_arp_stdin_empty"));
+    }
+    Ok(text)
 }
 
 /// Interpreta le porte di rilevamento TCP (--probe-ports): stesso formato di
@@ -616,6 +661,55 @@ mod tests {
             let err = check_arp_file(dir.path()).expect_err("deve fallire");
             assert!(err.contains("non e un file"), "messaggio: {err}");
         });
+    }
+
+    /// Valid stdin content: returned unchanged.
+    #[test]
+    fn read_arp_stdin_valid_content_is_returned() {
+        let input = "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n";
+        let text = read_arp_stdin(input.as_bytes(), false).expect("valid input");
+        assert_eq!(text, input);
+    }
+
+    /// stdin is a terminal: immediate error, without reading (the user
+    /// would wait forever for input).
+    #[test]
+    fn read_arp_stdin_terminal_is_error() {
+        i18n::with_language("it", || {
+            let err = read_arp_stdin("".as_bytes(), true).expect_err("must fail");
+            assert!(err.contains("terminale"), "message: {err}");
+        });
+    }
+
+    /// Empty or whitespace-only content: error, in both languages.
+    #[test]
+    fn read_arp_stdin_empty_is_error() {
+        i18n::with_language("it", || {
+            let err = read_arp_stdin("".as_bytes(), false).expect_err("must fail");
+            assert!(err.contains("vuota"), "message: {err}");
+        });
+        i18n::with_language("en", || {
+            let err = read_arp_stdin("   \n".as_bytes(), false).expect_err("must fail");
+            assert!(err.contains("empty"), "message: {err}");
+        });
+    }
+
+    /// More than 1 MiB: error.
+    #[test]
+    fn read_arp_stdin_too_big_is_error() {
+        i18n::with_language("en", || {
+            let big = "x".repeat(MAX_ARP_STDIN_BYTES as usize + 1);
+            let err = read_arp_stdin(big.as_bytes(), false).expect_err("must fail");
+            assert!(err.contains("too large"), "message: {err}");
+        });
+    }
+
+    /// Non-UTF-8 content: lossy conversion, no error.
+    #[test]
+    fn read_arp_stdin_non_utf8_is_lossy() {
+        let bytes: &[u8] = b"? (192.0.2.1) at 2:0:0:0:0:1 on \xff en0\n";
+        let text = read_arp_stdin(bytes, false).expect("lossy conversion");
+        assert!(text.contains("192.0.2.1"), "text: {text}");
     }
 
     /// --arp-file inesistente: errore nella lingua in uso (qui italiana)

@@ -77,7 +77,7 @@ netward 10.0.0.0/24 --show-dead --format json -o risultati.json
 | `--retries N` | tentativi aggiuntivi per gli host che non rispondono | `2` |
 | `--retry-timeout MS` | timeout dei tentativi aggiuntivi | `3000` |
 | `--no-arp` | non usare la tabella ARP per riconoscere gli host | no |
-| `--arp-file FILE` | usa questa tabella ARP (output di `arp -an` o `/proc/net/arp`) al posto di quella del sistema | – |
+| `--arp-file FILE` | usa questa tabella ARP (output di `arp -an` o `/proc/net/arp`) al posto di quella del sistema; `-` la legge dallo standard input | – |
 | `-o`, `--output FILE` | salva i risultati; il formato si deduce dall'estensione | – |
 | `--format csv\|json\|txt` | formato dell'esportazione | dall'estensione |
 | `--show-dead` | mostra anche gli host morti e quelli in errore | no |
@@ -126,7 +126,7 @@ Il rilevamento è pensato per chi cerca gli indirizzi liberi: preferisce segnala
 - **Host che non rispondono a nulla.** Un dispositivo spento o in sospensione profonda, che non risponde né a ICMP, né a TCP, né all'ARP, risulta libero. Su Wi-Fi alcuni telefoni rispondono solo a tratti: se ne manca qualcuno, prova `--retries 4` oppure `-t 2000`. Il numero di host trovati può variare di poco da una scansione all'altra.
 - **La tabella ARP può essere vecchia.** Un host appena spento può restare nella tabella del sistema per qualche minuto e risultare ancora vivo. Funziona solo per gli host della stessa rete locale.
 - **Solo IPv4.**
-- **Tabella ARP su macOS 27.** Apple ha limitato la lettura della tabella ARP: un programma senza un'identità riconosciuta (come Netward costruito dai sorgenti) la vede vuota, quindi il riconoscimento tramite ARP e le colonne MAC e Vendor non funzionano. Lo stesso vale per i programmi che lancia. Soluzione: da Terminale salva la tabella con `arp -an > /tmp/arp.txt` subito dopo una scansione e rilancia con `--arp-file /tmp/arp.txt`. Verificato: su macOS 26, Windows e Linux la tabella si legge senza problemi.
+- **Tabella ARP su macOS 27.** Apple ha limitato la lettura della tabella ARP: un programma senza un'identità riconosciuta (come Netward costruito dai sorgenti) la vede vuota, quindi il riconoscimento tramite ARP e le colonne MAC e Vendor non funzionano. Lo stesso vale per i programmi che lancia. Soluzione: da Terminale passa la tabella al programma: `arp -an | netward 192.168.1.0/24 --arp-file -`. (Oppure salvala con `arp -an > /tmp/arp.txt` e usa `--arp-file /tmp/arp.txt`.) Perché la tabella contenga gli host, fai prima una scansione, così il sistema li ha imparati. Verificato: su macOS 26, Windows e Linux la tabella si legge senza problemi.
 - **MAC privati.** iPhone, iPad e molti Mac usano un indirizzo casuale per ogni rete: la colonna Vendor mostra `(MAC privato/casuale)` (tradotto nella lingua dell'interfaccia), perché il produttore non si può ricavare. I file esportati contengono sempre il testo inglese `(private/random MAC)`.
 - **Banner:** solo HTTP in chiaro e servizi che parlano per primi (SSH, FTP, SMTP...). Le porte HTTPS non sono sondate.
 - **Il tempo di una scansione è dominato dai timeout degli host che non rispondono.** Con i valori predefiniti un indirizzo libero costa circa 7 secondi (1 + 3 + 3, per i tentativi aggiuntivi): una `/24` si scandisce in circa 15 secondi; una `/16` con 200 host in parallelo richiede circa 40 minuti, ridotti a circa 5 minuti e mezzo con `--retries 0`.

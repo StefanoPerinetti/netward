@@ -235,6 +235,12 @@ static ARP_CACHE: tokio::sync::Mutex<Option<Snapshot>> = tokio::sync::Mutex::con
 static ARP_FILE_CACHE: tokio::sync::Mutex<Option<(PathBuf, Arc<ArpTable>)>> =
     tokio::sync::Mutex::const_new(None);
 
+/// Cache for the inline ARP text (`arp_text`, T8.4-bis): the text is
+/// parsed once per `Arc<str>` identity. The cache holds the `Arc` itself,
+/// so the address cannot be reused after the text is dropped.
+static ARP_TEXT_CACHE: tokio::sync::Mutex<Option<(Arc<str>, Arc<ArpTable>)>> =
+    tokio::sync::Mutex::const_new(None);
+
 /// True se lo snapshot ARP preso in `taken_at` puo essere riutilizzato per
 /// il tentativo iniziato in `probed_at`: e stato preso dopo la finestra di
 /// assestamento (`taken_at >= probed_at + ARP_SETTLE`) oppure e stato
@@ -315,7 +321,14 @@ async fn arp_table_from_cache<R: ArpTableReader>(
 /// ctx.cancel: alla cancellazione ritorna None. Ritorna None anche se la
 /// lettura fallisce: tabella vuota o illeggibile = nessuna voce
 /// riconosciuta, nessun errore (vedi macOS 27 senza Developer ID).
+///
+/// When `arp_text` is set (inline text read from stdin by the CLI,
+/// T8.4-bis) it takes precedence over `arp_file` and is used without the
+/// ARP_SETTLE wait, like `arp_file`: the data is already static.
 pub(crate) async fn arp_table_for(probed_at: Instant, ctx: &ScanContext) -> Option<Arc<ArpTable>> {
+    if let Some(text) = &ctx.config.arp_text {
+        return arp_table_from_text(text).await;
+    }
     if let Some(path) = &ctx.config.arp_file {
         return arp_table_from_file(path).await;
     }
@@ -361,6 +374,42 @@ pub(crate) async fn arp_table_from_file(path: &Path) -> Option<Arc<ArpTable>> {
     let mut guard = ARP_FILE_CACHE.lock().await;
     *guard = Some((path.to_path_buf(), Arc::clone(&table)));
     Some(table)
+}
+
+/// ARP table from inline text (same formats as `arp_table_from_file`:
+/// BSD `arp -an` or Linux `/proc/net/arp`, recognized by
+/// `is_linux_arp_file`). The text is parsed at most once per `Arc<str>`
+/// identity (see `arp_table_from_text_in`).
+pub(crate) async fn arp_table_from_text(text: &Arc<str>) -> Option<Arc<ArpTable>> {
+    Some(arp_table_from_text_in(&ARP_TEXT_CACHE, text).await)
+}
+
+/// Cache lookup and parse for the inline ARP text: the cached table is
+/// reused when the cached `Arc<str>` is the same object (`Arc::ptr_eq`),
+/// so the whole text is never compared and it is parsed at most once per
+/// `Arc`. The cache is a parameter so the tests can use a dedicated
+/// instance (no state shared between tests).
+async fn arp_table_from_text_in(
+    cache: &tokio::sync::Mutex<Option<(Arc<str>, Arc<ArpTable>)>>,
+    text: &Arc<str>,
+) -> Arc<ArpTable> {
+    {
+        let guard = cache.lock().await;
+        if let Some((cached, table)) = guard.as_ref() {
+            if Arc::ptr_eq(cached, text) {
+                return Arc::clone(table);
+            }
+        }
+    }
+    let table = if is_linux_arp_file(text) {
+        ArpTable::parse_linux(text)
+    } else {
+        ArpTable::parse_bsd(text)
+    };
+    let table = Arc::new(table);
+    let mut guard = cache.lock().await;
+    *guard = Some((Arc::clone(text), Arc::clone(&table)));
+    table
 }
 
 /// Percorso unico per un file temporaneo ARP nei test: i test non devono
@@ -486,6 +535,7 @@ async fn read_platform_table(_timeout: Duration) -> Option<ArpTable> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ScanConfig;
     use proptest::prelude::*;
 
     fn ip(octets: [u8; 4]) -> Ipv4Addr {
@@ -768,6 +818,66 @@ Interface: 192.168.1.5 --- 0x4
         let path = unique_arp_file("missing");
         let table = arp_table_from_file(&path).await;
         assert!(table.is_none());
+    }
+
+    // ---- inline ARP text (T8.4-bis) ----
+
+    /// Context with an inline ARP text (`arp_text`) for the tests below.
+    fn context_with_arp_text(arp_text: Option<Arc<str>>) -> ScanContext {
+        ScanContext {
+            config: ScanConfig {
+                arp_text,
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// The inline table recognizes a host with a complete entry: the table
+    /// returned by `arp_table_for` contains the IP and its MAC. (The Alive
+    /// mapping itself is covered by the arp_file_* tests in ping.rs, which
+    /// go through the same `arp_table_for` entry point.)
+    #[tokio::test]
+    async fn arp_table_for_inline_text_complete_entry() {
+        let text: Arc<str> = Arc::from("? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n");
+        let ctx = context_with_arp_text(Some(Arc::clone(&text)));
+        let table = arp_table_for(Instant::now(), &ctx)
+            .await
+            .expect("inline table");
+        assert!(table.contains(ip([192, 0, 2, 1])));
+        assert_eq!(
+            table.mac(ip([192, 0, 2, 1])),
+            Some([0x02, 0, 0, 0, 0, 0x01])
+        );
+    }
+
+    /// Inline table with an incomplete entry: the IP is not recognized
+    /// (the table-level equivalent of Dead).
+    #[tokio::test]
+    async fn arp_table_for_inline_text_incomplete_entry_not_present() {
+        let text: Arc<str> = Arc::from("? (192.0.2.2) at (incomplete) on en0 ifscope [ethernet]\n");
+        let ctx = context_with_arp_text(Some(Arc::clone(&text)));
+        let table = arp_table_for(Instant::now(), &ctx)
+            .await
+            .expect("inline table");
+        assert!(!table.contains(ip([192, 0, 2, 2])));
+    }
+
+    /// The text is parsed once per `Arc` identity: the same `Arc` returns
+    /// the same `Arc<ArpTable>` (the cache holds the `Arc`, so the address
+    /// cannot be reused), while a different `Arc` with the same content is
+    /// parsed again. A dedicated cache instance keeps the test free from
+    /// the state shared with the other tests.
+    #[tokio::test]
+    async fn arp_text_cache_parses_once_per_arc() {
+        let cache = tokio::sync::Mutex::new(None);
+        let text: Arc<str> = Arc::from("? (192.0.2.3) at 2:0:0:0:0:3 on en0 ifscope [ethernet]\n");
+        let first = arp_table_from_text_in(&cache, &text).await;
+        let second = arp_table_from_text_in(&cache, &text).await;
+        assert!(Arc::ptr_eq(&first, &second), "same Arc: same table");
+        let other: Arc<str> = Arc::from("? (192.0.2.3) at 2:0:0:0:0:3 on en0 ifscope [ethernet]\n");
+        let third = arp_table_from_text_in(&cache, &other).await;
+        assert!(!Arc::ptr_eq(&first, &third), "different Arc: new table");
     }
 
     // ---- read_system_table ----

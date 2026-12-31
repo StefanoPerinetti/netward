@@ -279,8 +279,8 @@ Si parte solo dopo il tag `v0.1.0` (fine Fase 5). Ordine consigliato:
         fetcher mac (`resolve_mac`: tabella ARP condivisa, anche da
         `--arp-file`), non piu `lookup_mac` (arp -n per singolo IP); cosi la
         colonna Vendor si riempie anche con `--arp-file` o su macOS 27
-  - [ ] T6.11d (opzionale) `--arp-stdin` per macOS 27: tabella fornita dall'utente
-        con `arp -an` lanciato dal Terminale
+  - [x] T6.11d Tabella ARP da stdin per macOS 27 (`arp -an | netward ... --arp-file -`):
+        fatto in T8.4-bis
 - [x] T6.9 Aggiornare eframe/egui: toglie `quick-xml 0.30` dal ramo Linux
       accesskit (accessibilita D-Bus) e permette di rimuovere da `deny.toml`
       le eccezioni RUSTSEC-2026-0194 e RUSTSEC-2026-0195.
@@ -455,8 +455,11 @@ instradato nella VPN e risponde).
 - [ ] T8.4 Tabella ARP, solo `arp_table.rs`: la cancellazione si vede anche mentre si
       attende il mutex della tabella e durante la lettura (prima fino a 2 s non
       osservati); lettore iniettabile per testarlo senza il sistema
-- [ ] T8.4-bis `--arp-file -`: tabella ARP da stdin (`arp -an | netward ... --arp-file -`),
-      per macOS 27 (T6.11d); core (config), CLI, chiavi di traduzione, README
+- [x] T8.4-bis `--arp-file -`: tabella ARP da stdin (`arp -an | netward ... --arp-file -`),
+      per macOS 27 (T6.11d); campo `arp_text` in `ScanConfig` (non serializzato), lettura
+      sincrona prima della scansione, massimo 1 MiB
+- [x] T8.4-ter Errori di `--arp-file -` con uscita 1 come le altre validazioni (rimuovere
+      `InvalidArgumentError` e la modifica a `main.rs`)
 - [ ] T8.5 Avviso `actions/checkout`, permessi minimi, eventuale cache di `cargo`
 
 ## Fase 9: aspetto e miglioramenti della GUI
