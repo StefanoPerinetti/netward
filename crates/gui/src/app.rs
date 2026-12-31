@@ -22,7 +22,7 @@ use std::cmp::Ordering;
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Stringa descrittiva delle colonne visibili: entra nell'id della tabella
 /// cosi ogni combinazione di colonne ricorda le proprie larghezze. Usa
@@ -145,6 +145,35 @@ fn default_config_path() -> Option<PathBuf> {
     )
 }
 
+/// Reads the initial window state (size and maximized flag) from the
+/// user settings file (T9.6). Used by `main` before creating the window,
+/// reusing the same path as `App::new` (`default_config_path` +
+/// `settings::load_structured`). An unreadable or invalid file simply
+/// returns the defaults: the load message is shown only by `App::new`,
+/// so there are no duplicate messages and no panic. Delegates to
+/// `initial_window_state_from` with the real config path; the tests call
+/// that internal function with a temporary path instead.
+pub(crate) fn initial_window_state() -> (f32, f32, bool) {
+    initial_window_state_from(default_config_path().as_deref())
+}
+
+/// T9.6: reads the initial window state from the settings file at `path`.
+/// `None` means "no settings file": the defaults are used. An unreadable
+/// or invalid file returns the defaults without panicking and without
+/// producing a message (the load message is shown only by `App::new`, so
+/// there are no duplicate messages). The size is always sanitized to
+/// [MIN, MAX] by `settings::initial_window_size`. Split out from
+/// `initial_window_state` so the tests can pass a temporary path and
+/// never read the real user configuration.
+fn initial_window_state_from(path: Option<&Path>) -> (f32, f32, bool) {
+    let (s, _err) = match path {
+        Some(p) => settings::load_structured(p),
+        None => (Settings::default(), None),
+    };
+    let (width, height) = settings::initial_window_size(s.window_width, s.window_height);
+    (width, height, s.window_maximized)
+}
+
 /// Etichetta mostrata per un formato di export nel ComboBox.
 fn export_format_name(format: ExportFormat) -> &'static str {
     match format {
@@ -263,6 +292,67 @@ fn language_selected_label(current: &str) -> String {
         .unwrap_or_else(|| current.to_string())
 }
 
+/// T9.6: window state to persist: the last "normal" inner size and the
+/// maximized flag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WindowState {
+    size: (f32, f32),
+    maximized: bool,
+}
+
+/// Debounce duration for the window state saving (T9.6): the state must
+/// remain stable for this long before writing to disk, so a resize drag
+/// does not write on every frame.
+const WINDOW_SAVE_DEBOUNCE: Duration = Duration::from_secs(1);
+
+/// T9.6: debounce state for the window state saving. `pending` is the
+/// state waiting to be saved together with the instant it first changed;
+/// `saved` is the state last written to disk (used to avoid rewriting the
+/// file when nothing changed). The logic is pure apart from the `Instant`
+/// values passed in by the caller: testable without sleep.
+#[derive(Debug, Clone)]
+struct WindowSaveState {
+    pending: Option<(WindowState, Instant)>,
+    saved: Option<WindowState>,
+}
+
+impl WindowSaveState {
+    /// New state with nothing pending; `saved` is the state already on
+    /// disk (the one loaded from the settings file).
+    fn new(saved: Option<WindowState>) -> Self {
+        Self {
+            pending: None,
+            saved,
+        }
+    }
+
+    /// Feeds the current window state at instant `now` (T9.6). Returns
+    /// true when a save is due: the state has been stable (unchanged)
+    /// for at least `debounce`. While the state keeps changing, the
+    /// timer restarts on every change.
+    fn update(&mut self, state: WindowState, now: Instant, debounce: Duration) -> bool {
+        if self.saved == Some(state) {
+            self.pending = None;
+            return false;
+        }
+        match self.pending {
+            Some((pending_state, since)) if pending_state == state => {
+                now.saturating_duration_since(since) >= debounce
+            }
+            _ => {
+                self.pending = Some((state, now));
+                false
+            }
+        }
+    }
+
+    /// Records that `state` has been written to disk.
+    fn mark_saved(&mut self, state: WindowState) {
+        self.saved = Some(state);
+        self.pending = None;
+    }
+}
+
 /// Applicazione egui: possiede stato, worker e campi di input.
 pub struct App {
     state: AppState,
@@ -291,6 +381,18 @@ pub struct App {
     /// Caricata dalle impostazioni all'avvio e aggiornata dal selettore
     /// nelle Preferenze; viene salvata con `save_settings`.
     language: String,
+    /// T9.6: last "normal" inner size of the window (not maximized, not
+    /// fullscreen, not minimized). Initialized from the settings file and
+    /// updated by `track_window_state`; saved by `save_settings`.
+    last_normal_size: (f32, f32),
+    /// T9.6: maximized state of the window, tracked from the viewport.
+    window_maximized: bool,
+    /// T9.6: one-shot flag for the monitor fit check (see
+    /// `fit_window_to_monitor`).
+    window_fit_checked: bool,
+    /// T9.6: debounce state for the window state saving (see
+    /// `WindowSaveState`).
+    window_save: WindowSaveState,
 }
 
 /// Impostazioni caricate dal file con gli errori come dati strutturati
@@ -304,6 +406,11 @@ struct LoadedConfig {
     visible_columns: Vec<Column>,
     /// Lingua scelta nel file ("auto" se assente o se il file e illeggibile).
     language: String,
+    /// Window size and maximized state (T9.6): None/None/false when the
+    /// file is missing or unreadable.
+    window_width: Option<f32>,
+    window_height: Option<f32>,
+    window_maximized: bool,
     /// Errori di caricamento del file, senza testo (in ordine).
     load_errors: Vec<settings::LoadError>,
     /// Preferenze originali non valide, se la validazione e fallita.
@@ -320,6 +427,10 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
     let mut visible_columns = Settings::default().columns();
     // Lingua (T7.5): "auto" finche un file di impostazioni non dice altro.
     let mut language = "auto".to_string();
+    // Window state (T9.6): defaults until a settings file says otherwise.
+    let mut window_width = None;
+    let mut window_height = None;
+    let mut window_maximized = false;
     let mut load_errors = Vec::new();
     let mut invalid_prefs = None;
     if let Some(path) = config_path {
@@ -335,6 +446,9 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
         start_ip = s.start_ip;
         end_ip = s.end_ip;
         language = s.language;
+        window_width = s.window_width;
+        window_height = s.window_height;
+        window_maximized = s.window_maximized;
         prefs = p;
         only_alive = only;
         visible_columns = cols;
@@ -346,6 +460,9 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
         only_alive,
         visible_columns,
         language,
+        window_width,
+        window_height,
+        window_maximized,
         load_errors,
         invalid_prefs,
     }
@@ -430,6 +547,14 @@ impl App {
             };
         }
         let prefs = loaded.prefs;
+        // Window state (T9.6): the initial size is the sanitized one from
+        // the settings file; it is also the starting point of the tracking
+        // and of the debounce (a window that never changes is not rewritten).
+        let initial_size = settings::initial_window_size(loaded.window_width, loaded.window_height);
+        let initial_state = WindowState {
+            size: initial_size,
+            maximized: loaded.window_maximized,
+        };
         Self {
             state,
             worker,
@@ -445,6 +570,10 @@ impl App {
             prefs_draft: prefs,
             prefs_error: String::new(),
             language: loaded.language,
+            last_normal_size: initial_size,
+            window_maximized: loaded.window_maximized,
+            window_fit_checked: false,
+            window_save: WindowSaveState::new(Some(initial_state)),
         }
     }
 
@@ -465,10 +594,92 @@ impl App {
             &self.state.visible_columns,
         );
         s.language = self.language.clone();
+        // Window state (T9.6): the last "normal" size and the maximized
+        // flag. No other setting value is touched here.
+        s.window_width = Some(self.last_normal_size.0);
+        s.window_height = Some(self.last_normal_size.1);
+        s.window_maximized = self.window_maximized;
         if let Err(e) = settings::save_to(&path, &s) {
             // Prefisso tradotto (T7.7); il dettaglio (gia tradotto da
             // `settings::save_to`) resta com'e nel segnaposto `{detail}`.
             self.state.status_message = i18n::tr_args("gui_prefs_save_failed", &[("detail", &e)]);
+        }
+    }
+
+    /// T9.6: tracks the window state (last "normal" inner size and
+    /// maximized flag) from the viewport info of the current frame.
+    /// Minimized, fullscreen and maximized frames do not update the
+    /// size: the last "normal" size is kept, so un-maximizing returns
+    /// to it. The maximized flag is updated only when the platform
+    /// reports it (on Wayland it may always be unknown).
+    fn track_window_state(&mut self, ctx: &egui::Context) {
+        let viewport = ctx.input(|i| i.viewport().clone());
+        if let Some(maximized) = viewport.maximized {
+            self.window_maximized = maximized;
+        }
+        let normal = viewport.maximized != Some(true)
+            && viewport.minimized != Some(true)
+            && viewport.fullscreen != Some(true);
+        if !normal {
+            return;
+        }
+        if let Some(rect) = viewport.inner_rect {
+            let size = (rect.width(), rect.height());
+            if size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0 {
+                self.last_normal_size = size;
+            }
+        }
+    }
+
+    /// T9.6: one-shot check after the first frames that the window fits
+    /// on the current monitor. If the window is not maximized and its
+    /// size exceeds the size reduced for the monitor (about a 5%
+    /// margin), a smaller inner size is requested. The check happens at
+    /// most once per run: later resizes are the user's choice. Frames
+    /// without enough data (maximized, fullscreen, minimized, unknown
+    /// monitor or window size) leave the flag set for a later frame.
+    fn fit_window_to_monitor(&mut self, ctx: &egui::Context) {
+        if self.window_fit_checked {
+            return;
+        }
+        let viewport = ctx.input(|i| i.viewport().clone());
+        if viewport.maximized == Some(true)
+            || viewport.fullscreen == Some(true)
+            || viewport.minimized == Some(true)
+        {
+            return;
+        }
+        let (Some(monitor_size), Some(inner_rect)) = (viewport.monitor_size, viewport.inner_rect)
+        else {
+            return;
+        };
+        self.window_fit_checked = true;
+        let size = (inner_rect.width(), inner_rect.height());
+        let fitted = settings::fit_size_to_monitor(size, Some((monitor_size.x, monitor_size.y)));
+        if fitted != size {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                fitted.0, fitted.1,
+            )));
+        }
+    }
+
+    /// T9.6: saves the window state when it has been stable for about
+    /// one second (debounce, see `WindowSaveState`). While a change is
+    /// pending, a repaint is requested after the debounce so the save
+    /// happens even when the window is otherwise idle.
+    fn maybe_save_window_state(&mut self, ctx: &egui::Context) {
+        let state = WindowState {
+            size: self.last_normal_size,
+            maximized: self.window_maximized,
+        };
+        let due = self
+            .window_save
+            .update(state, Instant::now(), WINDOW_SAVE_DEBOUNCE);
+        if due {
+            self.save_settings();
+            self.window_save.mark_saved(state);
+        } else if self.window_save.pending.is_some() {
+            ctx.request_repaint_after(WINDOW_SAVE_DEBOUNCE);
         }
     }
 
@@ -1039,11 +1250,16 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// Logica senza UI: applica gli eventi pendenti del worker e richiede un
-    /// ridisegno durante una scansione. In eframe 0.38 `update` e stato
-    /// diviso in `logic` (qui) e `ui` (disegno, sotto).
+    /// Logica senza UI: applica gli eventi pendenti del worker, traccia e
+    /// salva lo stato della finestra (T9.6) e richiede un ridisegno durante
+    /// una scansione. In eframe 0.38 `update` e stato diviso in `logic`
+    /// (qui) e `ui` (disegno, sotto).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_events();
+        // Window state tracking and saving (T9.6).
+        self.track_window_state(ctx);
+        self.fit_window_to_monitor(ctx);
+        self.maybe_save_window_state(ctx);
         if matches!(self.state.phase, ScanPhase::Running | ScanPhase::Stopping) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -1071,6 +1287,14 @@ impl eframe::App for App {
         });
         self.show_export_window(ui.ctx());
         self.show_prefs_window(ui.ctx());
+    }
+
+    /// T9.6: saves the window state on exit, even if the debounce has
+    /// not expired yet. The signature follows eframe 0.38 with the
+    /// `glow` feature (already enabled in Cargo.toml): eframe
+    /// re-exports the `glow` crate, so no new dependency is needed.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_settings();
     }
 }
 
@@ -1676,5 +1900,206 @@ mod tests {
             assert!(msg.contains("valori predefiniti"), "msg: {msg}");
             std::fs::remove_dir_all(&dir).ok();
         });
+    }
+
+    /// T9.6: the debounce does not save while the state keeps changing
+    /// and saves once the state has been stable for the debounce
+    /// duration. The instants are passed in: no sleep in the test.
+    #[test]
+    fn window_save_debounce_waits_for_stability() {
+        let t0 = Instant::now();
+        let debounce = Duration::from_millis(1000);
+        let mut save = WindowSaveState::new(None);
+        let a = WindowState {
+            size: (1000.0, 640.0),
+            maximized: false,
+        };
+        let b = WindowState {
+            size: (1200.0, 800.0),
+            maximized: false,
+        };
+        // First change: pending starts, nothing saved yet.
+        assert!(!save.update(a, t0, debounce));
+        // Still changing: the timer restarts, nothing saved.
+        assert!(!save.update(b, t0 + Duration::from_millis(900), debounce));
+        // Stable but not yet for the full debounce: nothing saved.
+        assert!(!save.update(b, t0 + Duration::from_millis(1500), debounce));
+        // Stable for at least the debounce: save due.
+        assert!(save.update(b, t0 + Duration::from_millis(1900), debounce));
+        // After the save, the same state is not saved again.
+        save.mark_saved(b);
+        assert!(!save.update(b, t0 + Duration::from_millis(2000), debounce));
+    }
+
+    /// T9.6: a state already on disk (the one loaded from the file) is
+    /// not rewritten when it does not change.
+    #[test]
+    fn window_save_debounce_skips_unchanged_state() {
+        let t0 = Instant::now();
+        let debounce = Duration::from_secs(1);
+        let a = WindowState {
+            size: (1000.0, 640.0),
+            maximized: false,
+        };
+        let mut save = WindowSaveState::new(Some(a));
+        assert!(!save.update(a, t0, debounce));
+        assert!(!save.update(a, t0 + Duration::from_secs(5), debounce));
+        assert!(save.pending.is_none());
+    }
+
+    /// T9.6: the maximized flag is part of the state: changing only the
+    /// flag restarts the debounce like a size change.
+    #[test]
+    fn window_save_debounce_tracks_maximized_flag() {
+        let t0 = Instant::now();
+        let debounce = Duration::from_secs(1);
+        let normal = WindowState {
+            size: (1000.0, 640.0),
+            maximized: false,
+        };
+        let maximized = WindowState {
+            size: (1000.0, 640.0),
+            maximized: true,
+        };
+        let mut save = WindowSaveState::new(None);
+        assert!(!save.update(normal, t0, debounce));
+        // Only the flag changed: pending restarts from this instant.
+        assert!(!save.update(maximized, t0 + Duration::from_millis(500), debounce));
+        // 900ms after the restart: not due yet. Without the restart it
+        // would have been due, since 1400ms > 1000ms from t0.
+        assert!(!save.update(maximized, t0 + Duration::from_millis(1400), debounce));
+        // 1100ms after the restart: due.
+        assert!(save.update(maximized, t0 + Duration::from_millis(1600), debounce));
+    }
+
+    /// T9.6: `initial_window_state_from` never panics and always returns
+    /// a usable size (finite, within [MIN, MAX]), whatever the settings
+    /// file contains. Uses temporary files with a pid-based unique path
+    /// (like the other GUI tests): the real user configuration is never
+    /// read. For a valid file the result equals the written values; for
+    /// absurd values (NaN, 0, 99999, negative), a missing file and a
+    /// non-TOML file the defaults are used.
+    #[test]
+    fn initial_window_state_is_always_usable() {
+        // Pid-based unique directory (like settings.rs): no test touches
+        // the real user folder. Removed at the start (leftovers from a
+        // previous crashed run) and at the end.
+        let dir =
+            std::env::temp_dir().join(format!("netward_gui_app_winstate_{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).expect("test dir created");
+
+        // Writes a config file with `content` and reads the window state
+        // back from it through the internal function.
+        let read_from = |name: &str, content: &str| -> (f32, f32, bool) {
+            let path = dir.join(name);
+            std::fs::write(&path, content).expect("test file written");
+            initial_window_state_from(Some(path.as_path()))
+        };
+
+        // 1. No path: defaults, usable, not maximized.
+        let (w, h, m) = initial_window_state_from(None);
+        assert_usable_size(w, h);
+        assert!(!m);
+        assert_eq!(
+            (w, h),
+            (
+                settings::DEFAULT_WINDOW_WIDTH,
+                settings::DEFAULT_WINDOW_HEIGHT
+            )
+        );
+
+        // 2. Valid file: the written values are returned unchanged.
+        let (w, h, m) = read_from(
+            "valid.toml",
+            "window_width = 1200.0\nwindow_height = 800.0\nwindow_maximized = true\n",
+        );
+        assert_usable_size(w, h);
+        assert_eq!((w, h, m), (1200.0, 800.0, true));
+
+        // 3. Absurd values. NaN and 99999 in one file: NaN is discarded
+        //    (default width) and 99999 is clamped to MAX (height). The
+        //    clamped height proves the file was parsed: an invalid file
+        //    would fall back to the default height instead.
+        let (w, h, _m) = read_from(
+            "absurd_nan_big.toml",
+            "window_width = nan\nwindow_height = 99999.0\n",
+        );
+        assert_usable_size(w, h);
+        assert_eq!(
+            (w, h),
+            (settings::DEFAULT_WINDOW_WIDTH, settings::MAX_WINDOW_SIZE)
+        );
+        // 0 and negative: both discarded, defaults used.
+        let (w, h, _m) = read_from(
+            "absurd_zero_neg.toml",
+            "window_width = 0.0\nwindow_height = -5.0\n",
+        );
+        assert_usable_size(w, h);
+        assert_eq!(
+            (w, h),
+            (
+                settings::DEFAULT_WINDOW_WIDTH,
+                settings::DEFAULT_WINDOW_HEIGHT
+            )
+        );
+
+        // 4. Missing file: defaults, usable.
+        let missing = dir.join("does_not_exist.toml");
+        let (w, h, m) = initial_window_state_from(Some(missing.as_path()));
+        assert_usable_size(w, h);
+        assert!(!m);
+        assert_eq!(
+            (w, h),
+            (
+                settings::DEFAULT_WINDOW_WIDTH,
+                settings::DEFAULT_WINDOW_HEIGHT
+            )
+        );
+
+        // 5. Non-TOML file: defaults, usable.
+        let (w, h, _m) = read_from("not_toml.toml", "this is not valid toml {{{\n");
+        assert_usable_size(w, h);
+        assert_eq!(
+            (w, h),
+            (
+                settings::DEFAULT_WINDOW_WIDTH,
+                settings::DEFAULT_WINDOW_HEIGHT
+            )
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Asserts a window size is usable: finite and within [MIN, MAX].
+    fn assert_usable_size(width: f32, height: f32) {
+        assert!(width.is_finite() && height.is_finite());
+        assert!(width >= settings::MIN_WINDOW_WIDTH);
+        assert!(height >= settings::MIN_WINDOW_HEIGHT);
+        assert!(width <= settings::MAX_WINDOW_SIZE);
+        assert!(height <= settings::MAX_WINDOW_SIZE);
+    }
+
+    /// T9.6: `App` initializes the window tracking from the settings
+    /// file: the last "normal" size is the sanitized saved size and the
+    /// maximized flag comes from the file.
+    #[test]
+    fn app_initializes_window_state_from_file() {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("netward_gui_app_win_{}_{}", std::process::id(), n));
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).expect("cartella di test creata");
+        std::fs::write(
+            &path,
+            "window_width = 1200.0\nwindow_height = 800.0\nwindow_maximized = true\n",
+        )
+        .expect("file di test scritto");
+        let app = App::with_config_path(Some(path.clone()));
+        assert_eq!(app.last_normal_size, (1200.0, 800.0));
+        assert!(app.window_maximized);
+        assert!(!app.window_fit_checked);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

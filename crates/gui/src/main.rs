@@ -20,9 +20,15 @@ fn main() -> eframe::Result<()> {
     // Alza il limite di file descriptor prima di qualsiasi altra operazione:
     // un fallimento non e fatale, la scansione ridurra la concorrenza.
     let _ = netward_core::limits::raise_fd_limit();
+    // Window size and maximized state (T9.6): read before creating the
+    // window. An unreadable or invalid file is not an error here:
+    // `App::new` shows the load message (no duplicate messages).
+    let (width, height, maximized) = app::initial_window_state();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([1000.0, 640.0])
+            .with_inner_size([width, height])
+            .with_min_inner_size([settings::MIN_WINDOW_WIDTH, settings::MIN_WINDOW_HEIGHT])
+            .with_maximized(maximized)
             .with_icon(app_icon())
             // Su Linux e l'app_id (classe Wayland) che il dock abbina al file netward.desktop.
             .with_app_id("netward"),

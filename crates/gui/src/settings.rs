@@ -38,6 +38,15 @@ pub struct Settings {
     /// validazione avviene al momento dell'uso (`i18n::detect_language`).
     #[serde(default = "default_language")]
     pub language: String,
+    /// Window size and maximized state (T9.6). Flat fields, not a nested
+    /// table: the TOML serializer requires values before tables. Old files
+    /// without these fields load with the defaults (None, None, false).
+    /// Values read from a hand-edited file (NaN, infinite, negative,
+    /// absurd) never cause a panic: they are sanitized by
+    /// `initial_window_size` and `fit_size_to_monitor` at the point of use.
+    pub window_width: Option<f32>,
+    pub window_height: Option<f32>,
+    pub window_maximized: bool,
 }
 
 /// Valore predefinito del campo `language`: "auto" (lingua del sistema).
@@ -71,8 +80,65 @@ impl Default for Settings {
             retry_timeout_ms: d.retry_timeout_ms,
             arp_detect: d.arp_detect,
             language: default_language(),
+            // Window state (T9.6): no size saved, window not maximized.
+            window_width: None,
+            window_height: None,
+            window_maximized: false,
         }
     }
+}
+
+/// Default window size (T9.6): the one used before this feature existed.
+pub const DEFAULT_WINDOW_WIDTH: f32 = 1000.0;
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
+/// Minimum window size (T9.6): a window smaller than this is no longer
+/// usable.
+pub const MIN_WINDOW_WIDTH: f32 = 640.0;
+pub const MIN_WINDOW_HEIGHT: f32 = 400.0;
+/// Maximum window size per side (T9.6).
+pub const MAX_WINDOW_SIZE: f32 = 16384.0;
+/// Margin left around the window on the monitor (T9.6): the window
+/// occupies at most 95% of the monitor.
+const MONITOR_FIT_MARGIN: f32 = 0.95;
+
+/// Keeps a saved dimension only if it is a finite positive number
+/// (T9.6): NaN, infinite, zero and negative values (possible in a
+/// hand-edited file) are discarded.
+fn valid_dimension(value: Option<f32>) -> Option<f32> {
+    value.filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// Initial window size to use at startup (T9.6). Invalid saved values
+/// (NaN, infinite, <= 0) are discarded in favor of the default
+/// (1000x640); valid values are clamped to [MIN, MAX] per side.
+/// Pure function: no file, no egui.
+pub fn initial_window_size(width: Option<f32>, height: Option<f32>) -> (f32, f32) {
+    let w = valid_dimension(width).unwrap_or(DEFAULT_WINDOW_WIDTH);
+    let h = valid_dimension(height).unwrap_or(DEFAULT_WINDOW_HEIGHT);
+    (
+        w.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_SIZE),
+        h.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_SIZE),
+    )
+}
+
+/// Reduces `size` so it fits on a monitor of `monitor_size` (T9.6).
+/// Leaves about a 5% margin and never goes below MIN_WINDOW_SIZE,
+/// except when the monitor itself is smaller than MIN (in that case
+/// the monitor wins). If `monitor_size` is None (unknown monitor),
+/// the size is returned unchanged. Pure function: no egui.
+pub fn fit_size_to_monitor(size: (f32, f32), monitor_size: Option<(f32, f32)>) -> (f32, f32) {
+    let Some((mw, mh)) = monitor_size else {
+        return size;
+    };
+    if !(mw.is_finite() && mh.is_finite()) || mw <= 0.0 || mh <= 0.0 {
+        return size;
+    }
+    let max_w = mw * MONITOR_FIT_MARGIN;
+    let max_h = mh * MONITOR_FIT_MARGIN;
+    (
+        size.0.min(max_w).max(MIN_WINDOW_WIDTH.min(max_w)),
+        size.1.min(max_h).max(MIN_WINDOW_HEIGHT.min(max_h)),
+    )
 }
 
 /// Percorso del file di configurazione.
@@ -282,6 +348,8 @@ impl Settings {
     /// `language` non fa parte dei valori passati: riceve il predefinito
     /// "auto" perche la lingua e gestita da `App` (vedi `save_settings`,
     /// che lo sovrascrive con la scelta dell'utente prima di salvare).
+    /// Lo stesso vale per i campi della finestra (T9.6): `save_settings`
+    /// li sovrascrive con lo stato tracciato della finestra.
     pub fn from_app(
         prefs: &Preferences,
         start_ip: &str,
@@ -303,6 +371,10 @@ impl Settings {
             retry_timeout_ms: prefs.retry_timeout_ms,
             arp_detect: prefs.arp_detect,
             language: default_language(),
+            // Window state (T9.6): defaults, overwritten by `save_settings`.
+            window_width: None,
+            window_height: None,
+            window_maximized: false,
         }
     }
 }
@@ -831,5 +903,124 @@ mod tests {
         assert_eq!(p.retries, 3);
         assert_eq!(p.retry_timeout_ms, 900);
         assert!(!p.arp_detect);
+    }
+
+    /// Old file without the window fields (T9.6): loads with the defaults
+    /// (None, None, false) and no error.
+    #[test]
+    fn old_file_without_window_fields_loads_with_defaults() {
+        let dir = std::env::temp_dir().join(format!(
+            "netward_settings_window_vecchio_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // File as before T9.6: no window fields.
+        std::fs::write(&path, "timeout_ms = 500\nthreads = 50\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.window_width, None);
+        assert_eq!(s.window_height, None);
+        assert!(!s.window_maximized);
+        cleanup(&dir);
+    }
+
+    /// TOML round-trip of the window fields (T9.6), including the default
+    /// (None values are omitted from the file and come back as None).
+    #[test]
+    fn round_trip_window_fields() {
+        let dir =
+            std::env::temp_dir().join(format!("netward_settings_window_rt_{}", std::process::id()));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let s = Settings {
+            window_width: Some(1200.0),
+            window_height: Some(800.0),
+            window_maximized: true,
+            ..Settings::default()
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.window_width, Some(1200.0));
+        assert_eq!(loaded.window_height, Some(800.0));
+        assert!(loaded.window_maximized);
+        assert!(msg.is_none());
+        // Default: None values are not written, they come back as None.
+        let d = Settings::default();
+        save_to(&path, &d).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, d);
+        assert_eq!(loaded.window_width, None);
+        assert_eq!(loaded.window_height, None);
+        assert!(!loaded.window_maximized);
+        assert!(msg.is_none());
+        cleanup(&dir);
+    }
+
+    /// `initial_window_size` (T9.6): invalid values (NaN, infinite, zero,
+    /// negative) fall back to the default; valid values are clamped to
+    /// [MIN, MAX]. Each axis is sanitized independently.
+    #[test]
+    fn initial_window_size_sanitizes_saved_values() {
+        // No saved values: default 1000x640.
+        assert_eq!(initial_window_size(None, None), (1000.0, 640.0));
+        // NaN, infinite, zero and negative: discarded, default used.
+        assert_eq!(
+            initial_window_size(Some(f32::NAN), Some(f32::INFINITY)),
+            (1000.0, 640.0)
+        );
+        assert_eq!(initial_window_size(Some(0.0), Some(-5.0)), (1000.0, 640.0));
+        assert_eq!(
+            initial_window_size(Some(f32::NEG_INFINITY), Some(0.0)),
+            (1000.0, 640.0)
+        );
+        // Too small: clamped up to MIN (640x400).
+        assert_eq!(initial_window_size(Some(10.0), Some(20.0)), (640.0, 400.0));
+        // Too large: clamped down to MAX (16384).
+        assert_eq!(
+            initial_window_size(Some(99999.0), Some(1e9)),
+            (16384.0, 16384.0)
+        );
+        // Valid values: unchanged.
+        assert_eq!(
+            initial_window_size(Some(1200.0), Some(800.0)),
+            (1200.0, 800.0)
+        );
+        // Each axis is sanitized independently.
+        assert_eq!(
+            initial_window_size(Some(f32::NAN), Some(800.0)),
+            (1000.0, 800.0)
+        );
+    }
+
+    /// `fit_size_to_monitor` (T9.6): larger monitor (unchanged), smaller
+    /// monitor (reduced with about a 5% margin), absent monitor
+    /// (unchanged), monitor smaller than MIN (the monitor wins).
+    #[test]
+    fn fit_size_to_monitor_cases() {
+        // Larger monitor: the size fits, unchanged.
+        assert_eq!(
+            fit_size_to_monitor((1000.0, 640.0), Some((1920.0, 1080.0))),
+            (1000.0, 640.0)
+        );
+        // Smaller monitor: reduced to 95% of the monitor.
+        assert_eq!(
+            fit_size_to_monitor((1400.0, 800.0), Some((1280.0, 720.0))),
+            (1216.0, 684.0)
+        );
+        // Absent monitor: nothing changes.
+        assert_eq!(fit_size_to_monitor((1400.0, 800.0), None), (1400.0, 800.0));
+        // Monitor smaller than MIN: the monitor wins (95% of it).
+        assert_eq!(
+            fit_size_to_monitor((1000.0, 640.0), Some((500.0, 300.0))),
+            (475.0, 285.0)
+        );
+        // Invalid monitor dimensions: nothing changes.
+        assert_eq!(
+            fit_size_to_monitor((1000.0, 640.0), Some((f32::NAN, 1080.0))),
+            (1000.0, 640.0)
+        );
     }
 }
