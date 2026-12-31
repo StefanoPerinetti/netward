@@ -79,6 +79,21 @@ fn column_def(col: Column, is_last: bool) -> TableColumn {
     }
 }
 
+/// Header title of a column, with the ASCII sort arrow: " ^" when the
+/// column is sorted ascending, " v" when descending, no arrow for the
+/// other columns or when nothing is sorted. ASCII on purpose: the
+/// default egui font has no Unicode arrows (it would show an empty
+/// box). Pure function extracted from the header drawing so the arrow
+/// logic can be unit-tested (T9.4).
+fn column_header_title(col: Column, sort: Option<(Column, SortDir)>) -> String {
+    let arrow = match sort {
+        Some((c, SortDir::Asc)) if c == col => " ^",
+        Some((c, SortDir::Desc)) if c == col => " v",
+        _ => "",
+    };
+    format!("{}{arrow}", col.label())
+}
+
 /// Frazione 0.0-1.0 per la barra di avanzamento; 0.0 se il totale non e noto.
 fn progress_fraction(done: usize, total: usize) -> f32 {
     if total == 0 {
@@ -665,18 +680,23 @@ impl App {
                     .header(20.0, |mut header| {
                         for &col in &columns {
                             header.col(|ui| {
-                                // ASCII puro: il font predefinito di egui non contiene
-                                // frecce Unicode (mostrerebbe un quadratino vuoto).
-                                let arrow = match sort {
-                                    Some((c, SortDir::Asc)) if c == col => " ^",
-                                    Some((c, SortDir::Desc)) if c == col => " v",
-                                    _ => "",
-                                };
                                 // Etichetta tradotta (T7.5): l'id della
                                 // tabella usa invece `columns_signature`,
                                 // basata su `name()` (stabile tra le lingue).
-                                let title = format!("{}{arrow}", col.label());
-                                if ui.add(egui::Button::new(title).frame(false)).clicked() {
+                                let title = column_header_title(col, sort);
+                                // The header has a fixed height (20.0), so a
+                                // long title is truncated to one line with
+                                // "...". The clickable label keeps the
+                                // sort-on-click behavior (the ASCII arrows
+                                // stay inside the title) and shows the full
+                                // title as a tooltip on hover, but only when
+                                // the text is actually elided.
+                                let response = ui.add(
+                                    egui::Label::new(egui::RichText::new(title))
+                                        .truncate()
+                                        .sense(egui::Sense::click()),
+                                );
+                                if response.clicked() {
                                     sort_click = Some(col);
                                 }
                             });
@@ -694,7 +714,18 @@ impl App {
                             for &col in &columns {
                                 let text = cell_text(&self.state.rows[idx], col);
                                 row.col(|ui| {
-                                    ui.label(egui::RichText::new(text).color(color));
+                                    // Virtualized rows have a fixed height
+                                    // (18.0): a cell whose text wraps would
+                                    // overflow its row, so every cell is
+                                    // truncated to one line with "...".
+                                    // `Label` shows the full text as a
+                                    // tooltip on hover, but only when it was
+                                    // actually elided (`show_tooltip_when_elided`
+                                    // is on by default).
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(text).color(color))
+                                            .truncate(),
+                                    );
                                 });
                             }
                         });
@@ -720,7 +751,13 @@ impl App {
             if msg.is_empty() {
                 ui.label("");
             } else {
-                ui.label(egui::RichText::new(msg).color(egui::Color32::RED));
+                // The bottom panel grows with its content: a long status
+                // message (errors, warnings) would wrap and push the table
+                // up, so it is truncated to one line with "...". The full
+                // text shows as a tooltip on hover, only when elided.
+                ui.add(
+                    egui::Label::new(egui::RichText::new(msg).color(egui::Color32::RED)).truncate(),
+                );
             }
         });
     }
@@ -1064,6 +1101,23 @@ mod tests {
             assert_eq!(Column::Mac.label(), "MAC");
             assert_eq!(Column::Vendor.label(), "Vendor");
             assert_eq!(Column::Banner.label(), "Banner");
+        });
+    }
+
+    /// T9.4: the header title carries the ASCII sort arrow (" ^" for the
+    /// ascending sorted column, " v" for descending) and no arrow for the
+    /// other columns or when nothing is sorted.
+    #[test]
+    fn column_header_title_adds_ascii_sort_arrow() {
+        i18n::with_language("en", || {
+            let asc = Some((Column::Ip, SortDir::Asc));
+            let desc = Some((Column::Rtt, SortDir::Desc));
+            assert_eq!(column_header_title(Column::Ip, asc), "IP ^");
+            assert_eq!(column_header_title(Column::Rtt, desc), "RTT v");
+            // The arrow does not leak into the other columns.
+            assert_eq!(column_header_title(Column::Status, asc), "Status");
+            // Nothing sorted: no arrow.
+            assert_eq!(column_header_title(Column::Ip, None), "IP");
         });
     }
 
