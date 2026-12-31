@@ -87,6 +87,9 @@ Prima di iniziare leggi docs/SPEC.md e docs/TASKS.md.
   stessa frase. I testi mostrati all'utente NON stanno nel codice: vanno in
   `crates/core/locales/*.toml` (vedi `docs/I18N.md`).
 - La lingua della conversazione con l'utente (report, domande) resta l'italiano.
+- **Messaggi di commit (dal 2026-12-31):** in **inglese**, riga di oggetto breve (max ~72
+  caratteri) con il codice del task (per esempio `T8.4: ...`). I commit gia fatti non si
+  riscrivono.
 - Niente macro procedurali personalizzate, niente trait generici complessi.
 
 ## 7. Formato della risposta finale
