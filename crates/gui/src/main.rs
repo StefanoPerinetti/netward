@@ -5,6 +5,7 @@ mod app;
 mod settings;
 mod state;
 mod theme;
+mod widgets;
 mod worker;
 
 /// Icona della finestra (Dock su macOS), incorporata nel binario da

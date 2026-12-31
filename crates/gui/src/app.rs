@@ -9,6 +9,7 @@ use crate::state::{
     MIN_RETRY_TIMEOUT_MS, MIN_THREADS,
 };
 use crate::theme::{self, ThemeChoice};
+use crate::widgets;
 use crate::worker::Worker;
 use eframe::egui;
 use egui_extras::{Column as TableColumn, TableBuilder};
@@ -847,44 +848,93 @@ impl App {
         let phase = self.state.phase;
         let can_start = !matches!(phase, ScanPhase::Running | ScanPhase::Stopping);
         let can_stop = phase == ScanPhase::Running;
+        // Palette for the semantic colors (T9.3).
+        let p = theme::palette(ui.visuals().dark_mode);
         ui.horizontal(|ui| {
-            ui.label(i18n::tr("gui_top_start_ip"));
-            ui.text_edit_singleline(&mut self.start_ip);
-            ui.label(i18n::tr("gui_top_end_ip"));
-            ui.text_edit_singleline(&mut self.end_ip);
-            if ui
-                .add_enabled(can_start, egui::Button::new(i18n::tr("gui_scan_start")))
-                .clicked()
-            {
-                self.save_settings();
-                self.start_scan(ctx);
-            }
-            if ui
-                .add_enabled(can_stop, egui::Button::new(i18n::tr("gui_scan_stop")))
-                .clicked()
-            {
-                self.stop_scan();
-            }
+            // Start IP: small uppercase label above the monospace field.
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(
+                        i18n::tr("gui_top_start_ip")
+                            .to_uppercase()
+                            .trim_end_matches(':')
+                            .to_string(),
+                    )
+                    .small()
+                    .color(p.muted),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.start_ip)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(170.0)
+                        .min_size(egui::vec2(170.0, 32.0)),
+                );
+            });
+            // End IP: same layout.
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(
+                        i18n::tr("gui_top_end_ip")
+                            .to_uppercase()
+                            .trim_end_matches(':')
+                            .to_string(),
+                    )
+                    .small()
+                    .color(p.muted),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.end_ip)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(170.0)
+                        .min_size(egui::vec2(170.0, 32.0)),
+                );
+            });
+            // Start/Stop on the right (flexible space before them). Added in
+            // reverse visual order inside the right-to-left layout: Stop
+            // rightmost, then Start to its left.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::danger_outline_button(ui, &i18n::tr("gui_scan_stop"), can_stop)
+                    .clicked()
+                {
+                    self.stop_scan();
+                }
+                if widgets::primary_button(ui, &i18n::tr("gui_scan_start"), can_start).clicked() {
+                    self.save_settings();
+                    self.start_scan(ctx);
+                }
+            });
         });
-        let frac = progress_fraction(self.state.done, self.state.total);
-        ui.add(egui::ProgressBar::new(frac).show_percentage());
+        // Thin progress bar with percentage and count on the right.
+        let done = self.state.done;
+        let total = self.state.total;
+        widgets::progress_bar(
+            ui,
+            progress_fraction(done, total),
+            &widgets::progress_trailing_text(done, total),
+        );
     }
 
-    /// Barra dei filtri: checkbox "Solo host vivi", ricerca testo e menu
+    /// Barra dei filtri: interruttore "Solo host vivi", ricerca testo e menu
     /// "Colonne" per mostrare/nascondere le colonne (almeno una resta
     /// sempre visibile).
     fn show_filter_bar(&mut self, ui: &mut egui::Ui) {
+        // Palette for the semantic colors (T9.3).
+        let p = theme::palette(ui.visuals().dark_mode);
         ui.horizontal(|ui| {
+            // Toggle switch instead of the "Only alive hosts" checkbox.
             let mut only_alive = self.state.only_alive;
-            if ui
-                .checkbox(&mut only_alive, i18n::tr("gui_filter_only_alive"))
+            if widgets::toggle_switch(ui, &mut only_alive, &i18n::tr("gui_filter_only_alive"))
                 .changed()
             {
                 self.state.set_only_alive(only_alive);
                 self.save_settings();
             }
-            ui.label(i18n::tr("gui_filter_search"));
-            ui.text_edit_singleline(&mut self.search_text);
+            // Search field with a hint instead of the "Search:" label.
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search_text)
+                    .hint_text(i18n::tr("gui_filter_search_hint"))
+                    .desired_width(280.0),
+            );
             if self.search_text != self.state.text_filter {
                 self.state.set_text_filter(self.search_text.clone());
             }
@@ -915,6 +965,17 @@ impl App {
                     self.save_settings();
                 }
             });
+            // Running indicator on the right, only while scanning.
+            if self.state.phase == ScanPhase::Running {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Text added first so it ends up rightmost; the dot to
+                    // its left.
+                    ui.colored_label(p.accent, i18n::tr("gui_scan_running"));
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_rect.center(), 4.0, p.accent);
+                });
+            }
         });
     }
 
@@ -1435,7 +1496,15 @@ impl eframe::App for App {
         egui::Panel::top("menu_bar").show(ui, |ui| {
             self.show_menu_bar(ui);
         });
-        egui::Panel::top("top").show(ui, |ui| {
+        // Top panel frame (T9.3): about 16 pt on the sides, 12 pt above and
+        // 8 pt below, shared by the IP bar and the filter row.
+        let top_frame = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin {
+            left: 16,
+            right: 16,
+            top: 12,
+            bottom: 8,
+        });
+        egui::Panel::top("top").frame(top_frame).show(ui, |ui| {
             // `start_scan` ha bisogno del Context: lo clono prima di
             // borroware `ui` mutabilmente per gli altri pannelli.
             let ctx = ui.ctx().clone();
