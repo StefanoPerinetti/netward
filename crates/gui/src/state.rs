@@ -14,6 +14,20 @@ pub enum ScanPhase {
     Finished,
 }
 
+/// Severity of a status bar message (T9.3b). Ordered Info < Warning <
+/// Error: when several messages are merged into the status bar, the
+/// highest severity wins. The default is [`StatusSeverity::Info`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum StatusSeverity {
+    /// Informational message (e.g. the export succeeded).
+    #[default]
+    Info,
+    /// Warning message (e.g. reduced concurrency).
+    Warning,
+    /// Error message (e.g. the scan could not start).
+    Error,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Ip,
@@ -260,6 +274,10 @@ pub struct AppState {
     pub text_filter: String,
     pub visible_columns: Vec<Column>,
     pub status_message: String,
+    /// Severity of `status_message` (T9.3b): drives the colored dot in
+    /// the status bar. Kept next to the message, which stays a plain
+    /// `String` (existing code and tests read it directly).
+    pub status_severity: StatusSeverity,
     view: Vec<usize>,
     dirty: bool,
 }
@@ -282,6 +300,7 @@ impl AppState {
                 .filter(|c| *c != Column::Banner)
                 .collect(),
             status_message: String::new(),
+            status_severity: StatusSeverity::Info,
             view: Vec::new(),
             dirty: false,
         }
@@ -295,6 +314,15 @@ impl AppState {
         self.total = 0;
         self.phase = ScanPhase::Running;
         self.status_message.clear();
+        // A new scan starts from a clean status bar (T9.3b).
+        self.status_severity = StatusSeverity::Info;
+    }
+    /// Sets the status bar message and its severity (T9.3b). The message
+    /// replaces any previous one; the severity is stored alongside it so
+    /// the status bar can draw the colored dot.
+    pub fn set_status(&mut self, severity: StatusSeverity, message: String) {
+        self.status_severity = severity;
+        self.status_message = message;
     }
     /// Aggiorna lo stato con un evento dello scanner.
     pub fn apply_event(&mut self, ev: ScanEvent) {
@@ -316,6 +344,10 @@ impl AppState {
                 self.phase = ScanPhase::Finished;
                 if let Some(summary) = error_summary_message(&self.rows) {
                     self.status_message = merge_status(&self.status_message, &summary);
+                    // Resource errors are at least a warning; an existing
+                    // Error severity is kept (max keeps the higher one,
+                    // T9.3b). The message text is merged as before.
+                    self.status_severity = self.status_severity.max(StatusSeverity::Warning);
                 }
             }
             ScanEvent::HostStarted(_) => {}
@@ -1486,5 +1518,99 @@ mod tests {
             assert_eq!(Column::Status.label(), "Status");
             assert_eq!(Column::Ports.label(), "Ports");
         });
+    }
+
+    /// `set_status` stores both the message and its severity (T9.3b).
+    #[test]
+    fn set_status_sets_message_and_severity() {
+        let mut s = AppState::new();
+        // Default severity is Info.
+        assert_eq!(s.status_severity, StatusSeverity::Info);
+        s.set_status(StatusSeverity::Warning, "careful".to_string());
+        assert_eq!(s.status_message, "careful");
+        assert_eq!(s.status_severity, StatusSeverity::Warning);
+        s.set_status(StatusSeverity::Error, "boom".to_string());
+        assert_eq!(s.status_message, "boom");
+        assert_eq!(s.status_severity, StatusSeverity::Error);
+    }
+
+    /// `begin_scan` clears the message and resets the severity to Info
+    /// (T9.3b).
+    #[test]
+    fn begin_scan_resets_status_message_and_severity() {
+        let mut s = AppState::new();
+        s.set_status(StatusSeverity::Error, "boom".to_string());
+        s.begin_scan();
+        assert!(s.status_message.is_empty());
+        assert_eq!(s.status_severity, StatusSeverity::Info);
+    }
+
+    /// Severity ordering (Info < Warning < Error), default Info, and
+    /// `max` keeps the higher one (T9.3b).
+    #[test]
+    fn status_severity_ordering_and_max() {
+        assert!(StatusSeverity::Info < StatusSeverity::Warning);
+        assert!(StatusSeverity::Warning < StatusSeverity::Error);
+        assert_eq!(StatusSeverity::default(), StatusSeverity::Info);
+        assert_eq!(
+            StatusSeverity::Info.max(StatusSeverity::Warning),
+            StatusSeverity::Warning
+        );
+        assert_eq!(
+            StatusSeverity::Error.max(StatusSeverity::Warning),
+            StatusSeverity::Error
+        );
+        assert_eq!(
+            StatusSeverity::Info.max(StatusSeverity::Info),
+            StatusSeverity::Info
+        );
+    }
+
+    /// Finished with resource errors: the severity is at least Warning
+    /// and the summary is merged into the existing message as before
+    /// (T9.3b). Italian text, language fixed for this test only.
+    #[test]
+    fn finished_with_resource_errors_raises_severity_and_merges_text() {
+        i18n::with_language("it", || {
+            let mut s = AppState::new();
+            s.set_status(
+                StatusSeverity::Warning,
+                "Concorrenza ridotta da 200 a 27 per il limite di file aperti.".to_string(),
+            );
+            s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
+            s.apply_event(ScanEvent::Finished);
+            assert!(s.status_severity >= StatusSeverity::Warning);
+            assert_eq!(
+                s.status_message,
+                "Concorrenza ridotta da 200 a 27 per il limite di file aperti. | 1 host non verificati per errori di risorse (troppi file aperti?): abbassa i thread nelle Preferenze."
+            );
+        });
+    }
+
+    /// Finished with resource errors on top of an existing Error message:
+    /// the severity stays Error (max(Error, Warning) = Error) and the
+    /// summary is still merged (T9.3b).
+    #[test]
+    fn finished_with_resource_errors_keeps_error_severity() {
+        i18n::with_language("it", || {
+            let mut s = AppState::new();
+            s.set_status(StatusSeverity::Error, "errore".to_string());
+            s.apply_event(ScanEvent::HostDone(error_host("10.0.0.1")));
+            s.apply_event(ScanEvent::Finished);
+            assert_eq!(s.status_severity, StatusSeverity::Error);
+            assert!(s.status_message.contains("non verificati"));
+        });
+    }
+
+    /// Finished without errors: the severity and the message are left
+    /// unchanged (T9.3b).
+    #[test]
+    fn finished_without_errors_keeps_status_and_severity_unchanged() {
+        let mut s = AppState::new();
+        s.set_status(StatusSeverity::Warning, "attenzione".to_string());
+        s.apply_event(ScanEvent::HostDone(host("10.0.0.1", Some(1), None, vec![])));
+        s.apply_event(ScanEvent::Finished);
+        assert_eq!(s.status_message, "attenzione");
+        assert_eq!(s.status_severity, StatusSeverity::Warning);
     }
 }

@@ -5,8 +5,8 @@
 use crate::settings::{self, Settings};
 use crate::state::{
     build_target_string, cell_text, concurrency_warning, AppState, Column, Preferences, ScanPhase,
-    SortDir, ALL_COLUMNS, MAX_RETRIES, MAX_RETRY_TIMEOUT_MS, MAX_THREADS, MIN_RETRIES,
-    MIN_RETRY_TIMEOUT_MS, MIN_THREADS,
+    SortDir, StatusSeverity, ALL_COLUMNS, MAX_RETRIES, MAX_RETRY_TIMEOUT_MS, MAX_THREADS,
+    MIN_RETRIES, MIN_RETRY_TIMEOUT_MS, MIN_THREADS,
 };
 use crate::theme::{self, ThemeChoice};
 use crate::widgets;
@@ -102,6 +102,18 @@ fn progress_fraction(done: usize, total: usize) -> f32 {
         0.0
     } else {
         (done as f32 / total as f32).clamp(0.0, 1.0)
+    }
+}
+
+/// Color of the status bar dot (and of the Warning/Error text) for a
+/// severity (T9.3b): Info = accent, Warning = warn, Error = error. The
+/// color always comes from the palette, never a fixed `Color32`. Pure
+/// function, tested for the dark and light palettes.
+fn severity_color(p: &theme::Palette, s: StatusSeverity) -> egui::Color32 {
+    match s {
+        StatusSeverity::Info => p.accent,
+        StatusSeverity::Warning => p.warn,
+        StatusSeverity::Error => p.error,
     }
 }
 
@@ -581,9 +593,11 @@ impl App {
             Ok(w) => Some(w),
             Err(e) => {
                 // Prefisso tradotto (T7.7); il dettaglio tecnico resta
-                // com'e nel segnaposto `{detail}`.
-                state.status_message =
-                    i18n::tr_args("gui_runtime_start_failed", &[("detail", &e.to_string())]);
+                // com'e nel segnaposto `{detail}`. Gravita Error (T9.3b).
+                state.set_status(
+                    StatusSeverity::Error,
+                    i18n::tr_args("gui_runtime_start_failed", &[("detail", &e.to_string())]),
+                );
                 None
             }
         };
@@ -601,11 +615,16 @@ impl App {
         state.visible_columns = loaded.visible_columns;
         if !messages.is_empty() {
             let msg = messages.join(" ");
-            state.status_message = if state.status_message.is_empty() {
+            let merged = if state.status_message.is_empty() {
                 msg
             } else {
                 format!("{} {msg}", state.status_message)
             };
+            // Startup messages (invalid config/preferences, unreadable
+            // file) are warnings; an existing Error (e.g. the runtime
+            // failed to start) keeps the Error severity (T9.3b).
+            let severity = state.status_severity.max(StatusSeverity::Warning);
+            state.set_status(severity, merged);
         }
         let prefs = loaded.prefs;
         // Window state (T9.6): the initial size is the sanitized one from
@@ -667,7 +686,11 @@ impl App {
         if let Err(e) = settings::save_to(&path, &s) {
             // Prefisso tradotto (T7.7); il dettaglio (gia tradotto da
             // `settings::save_to`) resta com'e nel segnaposto `{detail}`.
-            self.state.status_message = i18n::tr_args("gui_prefs_save_failed", &[("detail", &e)]);
+            // Gravita Error (T9.3b).
+            self.state.set_status(
+                StatusSeverity::Error,
+                i18n::tr_args("gui_prefs_save_failed", &[("detail", &e)]),
+            );
         }
     }
 
@@ -768,19 +791,24 @@ impl App {
             Ok(t) => t,
             Err(e) => {
                 // Errore del core tradotto nella lingua in uso (T7.3).
-                self.state.status_message = i18n::describe_error(&e);
+                // Gravita Error (T9.3b).
+                self.state
+                    .set_status(StatusSeverity::Error, i18n::describe_error(&e));
                 return;
             }
         };
         let config = match self.prefs.to_config() {
             Ok(c) => c,
             Err(e) => {
-                self.state.status_message = e;
+                // Gravita Error (T9.3b).
+                self.state.set_status(StatusSeverity::Error, e);
                 return;
             }
         };
         let Some(worker) = self.worker.as_mut() else {
-            self.state.status_message = i18n::tr("gui_runtime_unavailable");
+            // Gravita Error (T9.3b).
+            self.state
+                .set_status(StatusSeverity::Error, i18n::tr("gui_runtime_unavailable"));
             return;
         };
         // Avviso di concorrenza ridotta per il limite di file aperti: il
@@ -801,7 +829,9 @@ impl App {
         worker.start(targets, config, ctx.clone());
         self.state.begin_scan();
         if let Some(msg) = warning {
-            self.state.status_message = msg;
+            // Reduced concurrency is a warning (T9.3b), set after
+            // begin_scan which clears the status bar.
+            self.state.set_status(StatusSeverity::Warning, msg);
         }
     }
 
@@ -1096,12 +1126,19 @@ impl App {
     }
 
     /// Pannello inferiore: conteggio "Mostrati X di Y" e messaggio di stato,
-    /// in rosso se non vuoto.
+    /// preceduto da un pallino colorato secondo la gravita (T9.3b).
     fn show_bottom_panel(&mut self, ui: &mut egui::Ui) {
         let shown = self.state.view().len();
         let total = self.state.rows.len();
-        // Error color from the palette (T9.2b), not a fixed red.
-        let error_color = theme::palette(ui.visuals().dark_mode).error;
+        // Palette for the severity colors (T9.2b/T9.3b), not fixed colors.
+        let p = theme::palette(ui.visuals().dark_mode);
+        let severity = self.state.status_severity;
+        let dot_color = severity_color(&p, severity);
+        // Text color: Info = muted, Warning/Error = severity color (T9.3b).
+        let text_color = match severity {
+            StatusSeverity::Info => p.muted,
+            _ => dot_color,
+        };
         ui.horizontal(|ui| {
             ui.label(i18n::tr_args(
                 "gui_status_shown",
@@ -1116,7 +1153,14 @@ impl App {
                 // message (errors, warnings) would wrap and push the table
                 // up, so it is truncated to one line with "...". The full
                 // text shows as a tooltip on hover, only when elided.
-                ui.add(egui::Label::new(egui::RichText::new(msg).color(error_color)).truncate());
+                // An 8 pt dot in the severity color comes first (T9.3b);
+                // the horizontal layout centers it with the text.
+                let (dot_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                ui.painter()
+                    .circle_filled(dot_rect.center(), 4.0, dot_color);
+                ui.add(egui::Label::new(egui::RichText::new(msg).color(text_color)).truncate())
+                    .on_hover_text(msg);
             }
         });
     }
@@ -1244,7 +1288,9 @@ impl App {
     fn do_export(&mut self) -> bool {
         let path = self.export_path.trim().to_string();
         if path.is_empty() {
-            self.state.status_message = i18n::tr("gui_export_empty_path");
+            // Gravita Error (T9.3b).
+            self.state
+                .set_status(StatusSeverity::Error, i18n::tr("gui_export_empty_path"));
             return false;
         }
         let format = self.export_format;
@@ -1252,21 +1298,28 @@ impl App {
         sort_rows_by_ip(&mut rows);
         match write_export(&rows, format, Path::new(&path)) {
             Ok(()) => {
-                self.state.status_message = i18n::tr_args(
-                    "gui_export_success",
-                    &[("count", &rows.len().to_string()), ("path", &path)],
+                // A successful export is informational (T9.3b).
+                self.state.set_status(
+                    StatusSeverity::Info,
+                    i18n::tr_args(
+                        "gui_export_success",
+                        &[("count", &rows.len().to_string()), ("path", &path)],
+                    ),
                 );
                 true
             }
             Err(e) => {
                 // Errore del core tradotto (T7.3/T7.6); per gli errori di
                 // sistema (io::Error) il testo del sistema resta com'e.
+                // Gravita Error (T9.3b).
                 let detail = match &e {
                     netward_core::CoreError::Io(io_err) => io_err.to_string(),
                     other => i18n::describe_error(other),
                 };
-                self.state.status_message =
-                    i18n::tr_args("gui_export_failed", &[("detail", &detail)]);
+                self.state.set_status(
+                    StatusSeverity::Error,
+                    i18n::tr_args("gui_export_failed", &[("detail", &detail)]),
+                );
                 false
             }
         }
@@ -2404,5 +2457,37 @@ mod tests {
         assert!(app.window_maximized);
         assert!(!app.window_fit_checked);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `severity_color` returns three distinct colors in the dark palette
+    /// (T9.3b): Info = accent, Warning = warn, Error = error.
+    #[test]
+    fn severity_color_is_distinct_in_dark_theme() {
+        let p = theme::Palette::dark();
+        let info = severity_color(&p, StatusSeverity::Info);
+        let warning = severity_color(&p, StatusSeverity::Warning);
+        let error = severity_color(&p, StatusSeverity::Error);
+        assert_eq!(info, p.accent);
+        assert_eq!(warning, p.warn);
+        assert_eq!(error, p.error);
+        assert_ne!(info, warning);
+        assert_ne!(warning, error);
+        assert_ne!(info, error);
+    }
+
+    /// `severity_color` returns three distinct colors in the light palette
+    /// (T9.3b).
+    #[test]
+    fn severity_color_is_distinct_in_light_theme() {
+        let p = theme::Palette::light();
+        let info = severity_color(&p, StatusSeverity::Info);
+        let warning = severity_color(&p, StatusSeverity::Warning);
+        let error = severity_color(&p, StatusSeverity::Error);
+        assert_eq!(info, p.accent);
+        assert_eq!(warning, p.warn);
+        assert_eq!(error, p.error);
+        assert_ne!(info, warning);
+        assert_ne!(warning, error);
+        assert_ne!(info, error);
     }
 }
