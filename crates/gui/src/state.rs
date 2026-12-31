@@ -1509,7 +1509,7 @@ mod tests {
         }
         // Le etichette che davvero differiscono tra le due lingue.
         i18n::with_language("it", || {
-            assert_eq!(Column::Ip.label(), "Ip");
+            assert_eq!(Column::Ip.label(), "IP");
             assert_eq!(Column::Status.label(), "Stato");
             assert_eq!(Column::Ports.label(), "Porte");
         });

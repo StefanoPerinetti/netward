@@ -1070,14 +1070,14 @@ impl App {
                     table = table.column(column_def(col, last_col == Some(col)));
                 }
                 table
-                    .header(20.0, |mut header| {
+                    .header(36.0, |mut header| {
                         for &col in &columns {
                             header.col(|ui| {
                                 // Etichetta tradotta (T7.5): l'id della
                                 // tabella usa invece `columns_signature`,
                                 // basata su `name()` (stabile tra le lingue).
                                 let title = column_header_title(col, sort);
-                                // The header has a fixed height (20.0), so a
+                                // The header has a fixed height (36.0), so a
                                 // long title is truncated to one line with
                                 // "...". The clickable label keeps the
                                 // sort-on-click behavior (the ASCII arrows
@@ -1096,7 +1096,7 @@ impl App {
                         }
                     })
                     .body(|body| {
-                        body.rows(18.0, view.len(), |mut row| {
+                        body.rows(30.0, view.len(), |mut row| {
                             let idx = view[row.index()];
                             let alive = self.state.rows[idx].is_alive();
                             let color = if alive { text_color } else { palette.dead };
@@ -1104,17 +1104,28 @@ impl App {
                                 let text = cell_text(&self.state.rows[idx], col);
                                 row.col(|ui| {
                                     // Virtualized rows have a fixed height
-                                    // (18.0): a cell whose text wraps would
+                                    // (30.0): a cell whose text wraps would
                                     // overflow its row, so every cell is
                                     // truncated to one line with "...".
                                     // `Label` shows the full text as a
                                     // tooltip on hover, but only when it was
                                     // actually elided (`show_tooltip_when_elided`
                                     // is on by default).
-                                    ui.add(
-                                        egui::Label::new(egui::RichText::new(text).color(color))
-                                            .truncate(),
-                                    );
+                                    // Machine-readable values (IP, RTT,
+                                    // ports, MAC, banner) use a monospace
+                                    // font (T9.4b-A).
+                                    let mut rich = egui::RichText::new(text).color(color);
+                                    if matches!(
+                                        col,
+                                        Column::Ip
+                                            | Column::Rtt
+                                            | Column::Ports
+                                            | Column::Mac
+                                            | Column::Banner
+                                    ) {
+                                        rich = rich.monospace();
+                                    }
+                                    ui.add(egui::Label::new(rich).truncate());
                                 });
                             }
                         });
@@ -1598,7 +1609,7 @@ mod tests {
     #[test]
     fn label_delle_colonne_in_italiano_e_inglese() {
         i18n::with_language("it", || {
-            assert_eq!(Column::Ip.label(), "Ip");
+            assert_eq!(Column::Ip.label(), "IP");
             assert_eq!(Column::Status.label(), "Stato");
             assert_eq!(Column::Rtt.label(), "RTT");
             assert_eq!(Column::Hostname.label(), "Hostname");
