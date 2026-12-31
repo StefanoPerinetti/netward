@@ -445,13 +445,18 @@ instradato nella VPN e risponde).
       Dead (+1 che lo usa per sbaglio, riga 632); altri con 192.0.2.1: `ports.rs`,
       `mac.rs`, `vendor.rs`. Scelta: sonda iniettabile interna (`pub(crate)`, senza
       toccare l'API congelata) e niente indirizzi "silenziosi" (non esistono in locale)
-- [ ] T8.2 `ping.rs`: sonda iniettabile; i 10 test con 192.0.2.1 usano sonde finte
-      (finestre registrate, cancellazione deterministica); un solo test reale `#[ignore]`
-- [ ] T8.3 Stesso trattamento per `ports.rs:299`, `mac.rs:459`, `vendor.rs:411`; soglie
-      temporali fragili (`banner.rs`, `scanner.rs`, `worker.rs`, ctrl_c di `cli.rs`);
-      verifica a 30 esecuzioni
-- [ ] T8.4 Lettura della tabella ARP: mutex e cancellazione (fino a 2 s non osservati,
-      vedi note); `--arp-stdin` (T6.11d)
+- [x] T8.2 `ping.rs`: sonda iniettabile (trait interno `HostProbe`); i 10 test con
+      192.0.2.1 usano sonde finte; un solo test reale `#[ignore]`
+- [x] T8.3 `ports.rs` (connettore iniettabile `PortConnector`), `mac.rs`, `vendor.rs`
+      senza 192.0.2.1. Misura delle soglie temporali (30 esecuzioni x 12 test, a riposo e
+      con 18 core saturi): 0 fallimenti, margine minimo circa 16x, nessuna modifica.
+      Resta tenuto d'occhio solo `ctrl_c_esce_con_codice_130...` (dipende dalla velocita
+      della macchina, vedi T6.20): se la CI lo fa fallire di nuovo, intervenire con i dati
+- [ ] T8.4 Tabella ARP, solo `arp_table.rs`: la cancellazione si vede anche mentre si
+      attende il mutex della tabella e durante la lettura (prima fino a 2 s non
+      osservati); lettore iniettabile per testarlo senza il sistema
+- [ ] T8.4-bis `--arp-file -`: tabella ARP da stdin (`arp -an | netward ... --arp-file -`),
+      per macOS 27 (T6.11d); core (config), CLI, chiavi di traduzione, README
 - [ ] T8.5 Avviso `actions/checkout`, permessi minimi, eventuale cache di `cargo`
 
 ## Fase 9: aspetto e miglioramenti della GUI
