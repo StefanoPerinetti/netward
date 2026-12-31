@@ -1052,127 +1052,157 @@ impl App {
         // oltre la finestra. La barra orizzontale appare solo quando serve
         // (colonne piu larghe della finestra) e sparisce se tutte le colonne
         // entrano nella finestra.
-        egui::ScrollArea::horizontal()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            // `auto_shrink([false, false])`: l'area non si restringe al
-            // contenuto, cosi la barra orizzontale resta sul bordo inferiore
-            // dell'area tabella (sopra la barra di stato) anche con poche
-            // righe, invece di comparire subito sotto l'ultima riga.
-            .auto_shrink([false, false])
+        // T9.4b-E: the table lives inside a "card": a rounded frame with
+        // the card fill and a 1 pt border, so the table does not touch the
+        // panel edges. The style changes below apply only inside the card:
+        // `Ui::style_mut` is clone-on-write and affects this `Ui` and its
+        // children only, never the panels around it.
+        egui::Frame::new()
+            .fill(palette.card)
+            .stroke(egui::Stroke::new(1.0, palette.border))
+            .corner_radius(egui::CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(1))
             .show(ui, |ui| {
-                let mut table = TableBuilder::new(ui)
-                    .striped(true)
-                    .resizable(true)
-                    // T9.4b-C0: center the cell contents vertically. The
-                    // default cell layout is top-down, which sticks the text
-                    // to the top of the 30 pt rows and the 36 pt header.
-                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    // Il corpo della tabella occupa tutta l'altezza disponibile
-                    // invece di restringersi al numero di righe: egui_extras 0.29
-                    // passa questa opzione alla ScrollArea verticale interna, che
-                    // cosi non si riduce al contenuto (5 righe come 255).
+                // T9.4b-E: lighter lines between the columns, only inside
+                // the card. In egui_extras 0.38.1 every column of a
+                // resizable table is separated by a resize line, painted
+                // with these three strokes: the idle line falls back to
+                // `noninteractive.bg_stroke` (`Visuals::table_resize_stroke`),
+                // the hover highlight fades to `hovered.fg_stroke` and the
+                // drag highlight uses `active.fg_stroke`
+                // (`Ui::resize_line_stroke`).
+                let v = &mut ui.style_mut().visuals.widgets;
+                v.noninteractive.bg_stroke =
+                    egui::Stroke::new(1.0, palette.border.gamma_multiply(0.45));
+                v.hovered.fg_stroke = egui::Stroke::new(1.5, palette.accent.gamma_multiply(0.6));
+                v.active.fg_stroke = egui::Stroke::new(2.0, palette.accent);
+                egui::ScrollArea::horizontal()
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
+                    // `auto_shrink([false, false])`: l'area non si restringe al
+                    // contenuto, cosi la barra orizzontale resta sul bordo inferiore
+                    // dell'area tabella (sopra la barra di stato) anche con poche
+                    // righe, invece di comparire subito sotto l'ultima riga.
                     .auto_shrink([false, false])
-                    .id_salt(format!("results:{}", columns_signature(&columns)));
-                // L'ultima colonna visibile usa remainder: la si individua da
-                // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
-                let last_col = columns.last().copied();
-                for &col in &columns {
-                    table = table.column(column_def(col, last_col == Some(col)));
-                }
-                table
-                    .header(36.0, |mut header| {
+                    .show(ui, |ui| {
+                        let mut table = TableBuilder::new(ui)
+                            .striped(true)
+                            .resizable(true)
+                            // T9.4b-C0: center the cell contents vertically. The
+                            // default cell layout is top-down, which sticks the text
+                            // to the top of the 30 pt rows and the 36 pt header.
+                            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                            // Il corpo della tabella occupa tutta l'altezza disponibile
+                            // invece di restringersi al numero di righe: egui_extras 0.29
+                            // passa questa opzione alla ScrollArea verticale interna, che
+                            // cosi non si riduce al contenuto (5 righe come 255).
+                            .auto_shrink([false, false])
+                            .id_salt(format!("results:{}", columns_signature(&columns)));
+                        // L'ultima colonna visibile usa remainder: la si individua da
+                        // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
+                        let last_col = columns.last().copied();
                         for &col in &columns {
-                            header.col(|ui| {
-                                // T9.4b-D: header background, painted before
-                                // the label. The rect is expanded horizontally
-                                // by half the item spacing so no stripes are
-                                // left between the cells. The palette is read
-                                // before `ui` (see `palette` above).
-                                let rect = ui
-                                    .max_rect()
-                                    .expand2(egui::vec2(ui.spacing().item_spacing.x / 2.0, 0.0));
-                                ui.painter().rect_filled(rect, 0.0, palette.header);
-                                // Etichetta tradotta (T7.5): l'id della
-                                // tabella usa invece `columns_signature`,
-                                // basata su `name()` (stabile tra le lingue).
-                                let title = column_header_title(col, sort);
-                                // T9.4b-D: small uppercase text (the title is
-                                // already uppercase with the ▲/▼ arrow); the
-                                // sorted column uses the accent color, the
-                                // others the muted color. The header has a
-                                // fixed height (36.0), so a long title is
-                                // truncated to one line with "...". The
-                                // clickable label keeps the sort-on-click
-                                // behavior (the arrows stay inside the title)
-                                // and shows the full title as a tooltip on
-                                // hover, but only when the text is actually
-                                // elided.
-                                let header_color = if is_sorted_column(col, sort) {
-                                    palette.accent
-                                } else {
-                                    palette.muted
-                                };
-                                let response = ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(title).small().color(header_color),
-                                    )
-                                    .truncate()
-                                    .sense(egui::Sense::click()),
-                                );
-                                if response.clicked() {
-                                    sort_click = Some(col);
-                                }
-                            });
+                            table = table.column(column_def(col, last_col == Some(col)));
                         }
-                    })
-                    .body(|body| {
-                        body.rows(30.0, view.len(), |mut row| {
-                            let idx = view[row.index()];
-                            let alive = self.state.rows[idx].is_alive();
-                            let color = if alive { text_color } else { palette.dead };
-                            for &col in &columns {
-                                let text = cell_text(&self.state.rows[idx], col);
-                                row.col(|ui| {
-                                    // Status pill (T9.4b-C): the Status cell
-                                    // is a capsule badge drawn by
-                                    // `widgets::status_pill` (the color comes
-                                    // from the palette, the text is measured,
-                                    // never truncated). The other columns
-                                    // keep the plain label below.
-                                    if col == Column::Status {
-                                        widgets::status_pill(
-                                            ui,
-                                            status_kind(&self.state.rows[idx]),
-                                            &text,
+                        table
+                            .header(36.0, |mut header| {
+                                for &col in &columns {
+                                    header.col(|ui| {
+                                        // T9.4b-D: header background, painted before
+                                        // the label. The rect is expanded horizontally
+                                        // by half the item spacing so no stripes are
+                                        // left between the cells. The palette is read
+                                        // before `ui` (see `palette` above).
+                                        let rect = ui.max_rect().expand2(egui::vec2(
+                                            ui.spacing().item_spacing.x / 2.0,
+                                            0.0,
+                                        ));
+                                        ui.painter().rect_filled(rect, 0.0, palette.header);
+                                        // Etichetta tradotta (T7.5): l'id della
+                                        // tabella usa invece `columns_signature`,
+                                        // basata su `name()` (stabile tra le lingue).
+                                        let title = column_header_title(col, sort);
+                                        // T9.4b-D: small uppercase text (the title is
+                                        // already uppercase with the ▲/▼ arrow); the
+                                        // sorted column uses the accent color, the
+                                        // others the muted color. The header has a
+                                        // fixed height (36.0), so a long title is
+                                        // truncated to one line with "...". The
+                                        // clickable label keeps the sort-on-click
+                                        // behavior (the arrows stay inside the title)
+                                        // and shows the full title as a tooltip on
+                                        // hover, but only when the text is actually
+                                        // elided.
+                                        let header_color = if is_sorted_column(col, sort) {
+                                            palette.accent
+                                        } else {
+                                            palette.muted
+                                        };
+                                        let response = ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(title)
+                                                    .small()
+                                                    .color(header_color),
+                                            )
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
                                         );
-                                        return;
+                                        if response.clicked() {
+                                            sort_click = Some(col);
+                                        }
+                                    });
+                                }
+                            })
+                            .body(|body| {
+                                body.rows(30.0, view.len(), |mut row| {
+                                    let idx = view[row.index()];
+                                    let alive = self.state.rows[idx].is_alive();
+                                    let color = if alive { text_color } else { palette.dead };
+                                    for &col in &columns {
+                                        let text = cell_text(&self.state.rows[idx], col);
+                                        row.col(|ui| {
+                                            // Status pill (T9.4b-C): the Status cell
+                                            // is a capsule badge drawn by
+                                            // `widgets::status_pill` (the color comes
+                                            // from the palette, the text is measured,
+                                            // never truncated). The other columns
+                                            // keep the plain label below.
+                                            if col == Column::Status {
+                                                widgets::status_pill(
+                                                    ui,
+                                                    status_kind(&self.state.rows[idx]),
+                                                    &text,
+                                                );
+                                                return;
+                                            }
+                                            // Virtualized rows have a fixed height
+                                            // (30.0): a cell whose text wraps would
+                                            // overflow its row, so every cell is
+                                            // truncated to one line with "...".
+                                            // `Label` shows the full text as a
+                                            // tooltip on hover, but only when it was
+                                            // actually elided (`show_tooltip_when_elided`
+                                            // is on by default).
+                                            // Machine-readable values (IP, RTT,
+                                            // ports, MAC, banner) use a monospace
+                                            // font (T9.4b-A).
+                                            let mut rich = egui::RichText::new(text).color(color);
+                                            if matches!(
+                                                col,
+                                                Column::Ip
+                                                    | Column::Rtt
+                                                    | Column::Ports
+                                                    | Column::Mac
+                                                    | Column::Banner
+                                            ) {
+                                                rich = rich.monospace();
+                                            }
+                                            ui.add(egui::Label::new(rich).truncate());
+                                        });
                                     }
-                                    // Virtualized rows have a fixed height
-                                    // (30.0): a cell whose text wraps would
-                                    // overflow its row, so every cell is
-                                    // truncated to one line with "...".
-                                    // `Label` shows the full text as a
-                                    // tooltip on hover, but only when it was
-                                    // actually elided (`show_tooltip_when_elided`
-                                    // is on by default).
-                                    // Machine-readable values (IP, RTT,
-                                    // ports, MAC, banner) use a monospace
-                                    // font (T9.4b-A).
-                                    let mut rich = egui::RichText::new(text).color(color);
-                                    if matches!(
-                                        col,
-                                        Column::Ip
-                                            | Column::Rtt
-                                            | Column::Ports
-                                            | Column::Mac
-                                            | Column::Banner
-                                    ) {
-                                        rich = rich.monospace();
-                                    }
-                                    ui.add(egui::Label::new(rich).truncate());
                                 });
-                            }
-                        });
+                            });
                     });
             });
         if let Some(col) = sort_click {
@@ -1628,9 +1658,21 @@ impl eframe::App for App {
         egui::Panel::bottom("bottom").show(ui, |ui| {
             self.show_bottom_panel(ui);
         });
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.show_table(ui);
-        });
+        // T9.4b-E: outer margin of the central panel (16 pt on the sides,
+        // 8 pt above and below), so the table card does not touch the
+        // window edges.
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
+                    left: 16,
+                    right: 16,
+                    top: 8,
+                    bottom: 8,
+                }),
+            )
+            .show(ui, |ui| {
+                self.show_table(ui);
+            });
         self.show_export_window(ui.ctx());
         self.show_prefs_window(ui.ctx());
     }
