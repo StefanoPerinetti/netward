@@ -52,49 +52,78 @@ impl Fetcher for PingFetcher {
     /// illeggibile (macOS 27 senza Developer ID) = nessuna voce
     /// riconosciuta, nessun errore.
     async fn fetch(&self, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
-        let IpAddr::V4(ipv4) = ip else {
+        run_detection(&RealProbe, ip, ctx).await
+    }
+}
+
+/// Internal abstraction for a single probe attempt ("try the host once with
+/// this timeout window"). It lets the tests inject a fake probe and verify
+/// the detection loop without touching the network (T8.2). The production
+/// implementation is `RealProbe`, which uses the same `probe_once`/ICMP/TCP
+/// as before.
+#[async_trait]
+trait HostProbe: Send + Sync {
+    /// One probe attempt with the given timeout window.
+    async fn probe(&self, ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> FetchValue;
+}
+
+/// Real probe used in production: ICMP ping and TCP probes via `probe_once`.
+struct RealProbe;
+
+#[async_trait]
+impl HostProbe for RealProbe {
+    async fn probe(&self, ipv4: Ipv4Addr, ctx: &ScanContext, timeout: Duration) -> FetchValue {
+        probe_once(ipv4, ctx, timeout).await
+    }
+}
+
+/// Detection loop: attempts, timeout windows, cancellation and the ARP check.
+/// `PingFetcher::fetch` runs it with the real probe; the tests run it with a
+/// fake probe to verify the loop logic (retries, windows, cancellation, ARP)
+/// without the network.
+async fn run_detection<P: HostProbe>(probe: &P, ip: IpAddr, ctx: &ScanContext) -> FetchValue {
+    let IpAddr::V4(ipv4) = ip else {
+        return FetchValue::Dead;
+    };
+    let mut attempt = 0;
+    loop {
+        // Cancellazione gia richiesta: non si avviano altri tentativi.
+        if ctx.cancel.is_cancelled() {
             return FetchValue::Dead;
-        };
-        let mut attempt = 0;
-        loop {
-            // Cancellazione gia richiesta: non si avviano altri tentativi.
-            if ctx.cancel.is_cancelled() {
-                return FetchValue::Dead;
-            }
-            let timeout = Duration::from_millis(attempt_timeout(attempt, &ctx.config).max(1));
-            // Istante di inizio del tentativo: base dell'attesa di
-            // assestamento della tabella ARP e del rtt segnalato.
-            let probed_at = Instant::now();
-            // Il select sul token copre anche la pausa tra due tentativi:
-            // alla cancellazione si ritorna Dead senza attendere la finestra.
-            let value = tokio::select! {
-                value = probe_once(ipv4, ctx, timeout) => value,
-                _ = ctx.cancel.cancelled() => return FetchValue::Dead,
-            };
-            match value {
-                // Alive ed Error terminano il ciclo: su risorse esaurite
-                // (Error) non si ritenta. Dead porta al tentativo successivo,
-                // ma prima la tabella ARP puo confermare che l'host e
-                // presente (T6.11b): un IP con voce completa e occupato
-                // anche se ICMP e TCP sono scartati.
-                FetchValue::Dead => {
-                    if ctx.config.arp_detect
-                        && arp_table_for(probed_at, ctx)
-                            .await
-                            .is_some_and(|table| arp_hit(&table, ipv4))
-                    {
-                        return FetchValue::Alive {
-                            rtt_ms: elapsed_ms(probed_at),
-                        };
-                    }
-                }
-                other => return other,
-            }
-            if attempt >= ctx.config.retries {
-                return FetchValue::Dead;
-            }
-            attempt += 1;
         }
+        let timeout = Duration::from_millis(attempt_timeout(attempt, &ctx.config).max(1));
+        // Istante di inizio del tentativo: base dell'attesa di
+        // assestamento della tabella ARP e del rtt segnalato.
+        let probed_at = Instant::now();
+        // Il select sul token copre anche la pausa tra due tentativi:
+        // alla cancellazione si ritorna Dead senza attendere la finestra.
+        let value = tokio::select! {
+            value = probe.probe(ipv4, ctx, timeout) => value,
+            _ = ctx.cancel.cancelled() => return FetchValue::Dead,
+        };
+        match value {
+            // Alive ed Error terminano il ciclo: su risorse esaurite
+            // (Error) non si ritenta. Dead porta al tentativo successivo,
+            // ma prima la tabella ARP puo confermare che l'host e
+            // presente (T6.11b): un IP con voce completa e occupato
+            // anche se ICMP e TCP sono scartati.
+            FetchValue::Dead => {
+                if ctx.config.arp_detect
+                    && arp_table_for(probed_at, ctx)
+                        .await
+                        .is_some_and(|table| arp_hit(&table, ipv4))
+                {
+                    return FetchValue::Alive {
+                        rtt_ms: elapsed_ms(probed_at),
+                    };
+                }
+            }
+            other => return other,
+        }
+        if attempt >= ctx.config.retries {
+            return FetchValue::Dead;
+        }
+        attempt += 1;
     }
 }
 
@@ -302,8 +331,10 @@ mod tests {
     use super::*;
     use crate::config::ScanConfig;
     use crate::fetchers::arp_table::unique_arp_file;
+    use async_trait::async_trait;
     use std::net::Ipv6Addr;
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
     use tokio_util::sync::CancellationToken;
 
     /// Timeout per i test che aspettano un rifiuto di connessione: su
@@ -348,6 +379,89 @@ mod tests {
         (listener, port)
     }
 
+    /// Behavior of the fake probe on each call.
+    enum FakeBehavior {
+        /// Return this value immediately on every call.
+        Immediate(FetchValue),
+        /// Return `FetchValue::Dead` on the first call, then stay pending.
+        DeadThenPending,
+    }
+
+    /// Fake probe for tests: records the timeout windows it receives and
+    /// never sleeps. Used to verify the `PingFetcher::fetch` loop logic
+    /// (attempts, windows, cancellation, ARP) without the network (T8.2).
+    struct FakeProbe {
+        windows: Arc<Mutex<Vec<Duration>>>,
+        behavior: FakeBehavior,
+    }
+
+    impl FakeProbe {
+        /// Fake probe that records windows and returns `outcome` immediately.
+        fn returning(outcome: FetchValue) -> (Arc<Mutex<Vec<Duration>>>, Self) {
+            let windows = Arc::new(Mutex::new(Vec::new()));
+            (
+                Arc::clone(&windows),
+                Self {
+                    windows: Arc::clone(&windows),
+                    behavior: FakeBehavior::Immediate(outcome),
+                },
+            )
+        }
+
+        /// Fake probe that returns `FetchValue::Dead` on the first call and
+        /// stays pending on every subsequent call.
+        fn dead_then_pending() -> (Arc<Mutex<Vec<Duration>>>, Self) {
+            let windows = Arc::new(Mutex::new(Vec::new()));
+            (
+                Arc::clone(&windows),
+                Self {
+                    windows: Arc::clone(&windows),
+                    behavior: FakeBehavior::DeadThenPending,
+                },
+            )
+        }
+    }
+
+    #[async_trait]
+    impl HostProbe for FakeProbe {
+        async fn probe(
+            &self,
+            _ipv4: Ipv4Addr,
+            _ctx: &ScanContext,
+            timeout: Duration,
+        ) -> FetchValue {
+            let call = {
+                let mut windows = self.windows.lock().unwrap();
+                windows.push(timeout);
+                windows.len()
+            };
+            match &self.behavior {
+                FakeBehavior::Immediate(value) => value.clone(),
+                FakeBehavior::DeadThenPending if call == 1 => FetchValue::Dead,
+                FakeBehavior::DeadThenPending => std::future::pending::<FetchValue>().await,
+            }
+        }
+    }
+
+    /// Context for the fake-probe tests: ARP detection off so the loop does
+    /// not read the system ARP table (the probe is fake, the network is not
+    /// involved). The detection fields (tcp_probe, probe_ports) and the target
+    /// IP are irrelevant because the probe is fake.
+    fn context_fake(timeout_ms: u64, retries: u32, retry_timeout_ms: u64) -> ScanContext {
+        ScanContext {
+            config: ScanConfig {
+                timeout_ms,
+                retries,
+                retry_timeout_ms,
+                ports: vec![7],
+                probe_ports: vec![80],
+                arp_detect: false,
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        }
+    }
+
     #[tokio::test]
     async fn localhost_risponde_alive() {
         let ctx = context(1000, vec![7]);
@@ -355,29 +469,25 @@ mod tests {
         assert!(matches!(value, FetchValue::Alive { .. }));
     }
 
+    /// An unroutable host (simulated by the fake probe returning Dead) is
+    /// reported Dead after a single attempt: the probe is called once with the
+    /// configured timeout window. `retries: 0` pins the single-attempt
+    /// behaviour; the retry windows are covered by retries_zero/retries_uno.
+    /// The fake probe keeps the test free from the network (T8.2); the real
+    /// ICMP/TCP path is covered by the ignored test
+    /// `unroutable_host_is_dead_with_real_probe`.
     #[tokio::test]
     async fn host_non_instradabile_morte_entro_timeout() {
-        // 192.0.2.0/24: blocco di documentazione, non instradabile (RFC 5737).
-        // retries: 0 perche il test fissa il comportamento a singolo
-        // tentativo (quello di prima dei tentativi ripetuti di T6.7b); con i
-        // default (retries: 2) la morte richiede fino a timeout + 2 x
-        // retry_timeout. Il comportamento con i default e coperto dai test
-        // retries_zero/retries_uno in fondo al modulo.
-        let ctx = ScanContext {
-            config: ScanConfig {
-                timeout_ms: 300,
-                ports: vec![7],
-                retries: 0,
-                ..ScanConfig::default()
-            },
-            cancel: CancellationToken::new(),
-        };
-        let start = Instant::now();
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let ctx = context_fake(300, 0, 3000);
+        let (windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "deve terminare entro il timeout"
+        let recorded = windows.lock().unwrap();
+        assert_eq!(recorded.len(), 1, "un solo tentativo");
+        assert_eq!(
+            recorded[0],
+            Duration::from_millis(300),
+            "finestra = timeout_ms"
         );
     }
 
@@ -450,37 +560,39 @@ mod tests {
         );
     }
 
-    /// c. Host non instradabile (192.0.2.1, RFC 5737) con tcp_probe attivo:
-    /// ICMP e sonde TCP non rispondono, morte entro il timeout. retries: 0
-    /// perche il test fissa il comportamento a singolo tentativo (vedi il
-    /// commento in host_non_instradabile_morte_entro_timeout).
+    /// Unroutable host with tcp_probe on (simulated by the fake probe): Dead
+    /// after a single attempt. The fake probe ignores tcp_probe/probe_ports;
+    /// the real TCP probe path is covered by the loopback tests and by the
+    /// ignored test `unroutable_host_is_dead_with_real_probe`.
     #[tokio::test]
     async fn host_non_instradabile_con_tcp_probe_morte_entro_timeout() {
+        let ctx = context_fake(300, 0, 3000);
+        let (windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Dead);
+        let recorded = windows.lock().unwrap();
+        assert_eq!(recorded.len(), 1, "un solo tentativo");
+    }
+
+    /// tcp_probe off and no answer (simulated by the fake probe): Dead. The
+    /// fake probe ignores tcp_probe; the point is the loop returning Dead when
+    /// the probe does not answer.
+    #[tokio::test]
+    async fn senza_tcp_probe_icmp_senza_risposta_morte() {
         let ctx = ScanContext {
             config: ScanConfig {
                 timeout_ms: 300,
                 ports: vec![7],
-                tcp_probe: true,
-                probe_ports: ScanConfig::default().probe_ports,
-                retries: 0,
+                tcp_probe: false,
+                probe_ports: vec![80],
+                retries: 2,
+                arp_detect: false,
                 ..ScanConfig::default()
             },
             cancel: CancellationToken::new(),
         };
-        let start = Instant::now();
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
-        assert_eq!(value, FetchValue::Dead);
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "deve terminare entro il timeout"
-        );
-    }
-
-    /// d. tcp_probe disattivato e ICMP senza risposta: morte come oggi.
-    #[tokio::test]
-    async fn senza_tcp_probe_icmp_senza_risposta_morte() {
-        let ctx = context_with_probe(300, vec![7], false, vec![80]);
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let (_windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
     }
 
@@ -532,55 +644,76 @@ mod tests {
         assert_eq!(attempt_timeout(1, &cfg), 5000);
     }
 
-    /// retries = 0: comportamento identico a prima, un solo tentativo.
-    /// 192.0.2.1 (RFC 5737) con timeout 200 ms: Dead entro 1 s.
+    /// retries = 0: unchanged behaviour, a single attempt. The fake probe is
+    /// called exactly once with the configured window; no real time is
+    /// measured (T8.2).
     #[tokio::test]
     async fn retries_zero_comportamento_invariato() {
-        let ctx = context_retries(200, 0, 3000);
-        let start = Instant::now();
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let ctx = context_fake(200, 0, 3000);
+        let (windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
-        assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "un solo tentativo: deve terminare subito dopo il timeout"
+        let recorded = windows.lock().unwrap();
+        assert_eq!(recorded.len(), 1, "un solo tentativo");
+        assert_eq!(
+            recorded[0],
+            Duration::from_millis(200),
+            "finestra = timeout_ms"
         );
     }
 
-    /// retries = 1, timeout 100, retry_timeout 300: i due tentativi si
-    /// susseguono (circa 400 ms in tutto) e in ogni caso si termina entro 2 s.
+    /// retries = 1, timeout 100, retry_timeout 300: the two attempts run one
+    /// after the other. The fake probe is called twice and the second window
+    /// is max(retry_timeout_ms, timeout_ms); no real time is measured (T8.2).
     #[tokio::test]
     async fn retries_uno_tentativo_extra_piu_largo() {
-        let ctx = context_retries(100, 1, 300);
-        let start = Instant::now();
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let ctx = context_fake(100, 1, 300);
+        let (windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
-        let elapsed = start.elapsed();
-        assert!(
-            elapsed >= Duration::from_millis(250),
-            "il tentativo extra deve essere eseguito: {elapsed:?}"
+        let recorded = windows.lock().unwrap();
+        assert_eq!(recorded.len(), 2, "primo e tentativo extra");
+        assert_eq!(recorded[0], Duration::from_millis(100), "prima finestra");
+        assert_eq!(
+            recorded[1],
+            Duration::from_millis(300),
+            "seconda finestra = max(retry_timeout_ms, timeout_ms)"
         );
-        assert!(elapsed < Duration::from_secs(2), "entro 2 s: {elapsed:?}");
     }
 
-    /// Cancellazione durante il secondo tentativo (finestra larga): Dead
-    /// subito, senza attendere la fine della finestra.
+    /// Cancellation during the second attempt (wide window): Dead immediately,
+    /// without waiting for the end of the window. `arp_detect` is off so the
+    /// loop reaches the second attempt directly after the first Dead; the fake
+    /// probe stays pending on the second call, so only the cancellation can
+    /// end the loop. The 5 s limit is a safety net against hangs, not a
+    /// measurement (T8.2).
     #[tokio::test]
     async fn cancellazione_durante_secondo_tentativo_morte_subito() {
-        let ctx = context_retries(100, 1, 5000);
+        let ctx = context_fake(100, 1, 5000);
+        let (windows, probe) = FakeProbe::dead_then_pending();
         let cancel = ctx.cancel.clone();
+        let waiter_windows = Arc::clone(&windows);
         tokio::spawn(async move {
-            // Il primo tentativo (100 ms) e gia finito: la cancellazione
-            // arriva durante il secondo, la cui finestra dura 5 s.
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            // Wait for the second attempt to start (second window recorded),
+            // then cancel: the loop's select on the token must return Dead.
+            while waiter_windows.lock().unwrap().len() < 2 {
+                tokio::task::yield_now().await;
+            }
             cancel.cancel();
         });
-        let start = Instant::now();
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let value = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx),
+        )
+        .await
+        .expect("il test non deve bloccarsi");
         assert_eq!(value, FetchValue::Dead);
-        assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "la cancellazione deve terminare subito: {:?}",
-            start.elapsed()
+        let recorded = windows.lock().unwrap();
+        assert_eq!(recorded.len(), 2, "primo e secondo tentativo");
+        assert_eq!(
+            recorded[1],
+            Duration::from_millis(5000),
+            "seconda finestra = max(retry_timeout_ms, timeout_ms)"
         );
     }
 
@@ -626,76 +759,114 @@ mod tests {
         );
     }
 
-    /// c. Voce ARP completa nel file indicato: l'host risulta Alive anche
-    /// se ICMP e TCP non rispondono (192.0.2.1, RFC 5737).
+    /// Complete ARP entry in the file: the host is Alive even though the fake
+    /// probe returns Dead, so Alive can come only from the ARP table (this is
+    /// the point of the test). The target IP is inert data (the probe is fake
+    /// and the table comes from the file), outside the documentation ranges.
     #[tokio::test]
     async fn arp_file_con_voce_completa_alive() {
         let path = unique_arp_file("hit");
         std::fs::write(
             &path,
-            "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+            "? (10.0.0.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
         )
         .expect("scrittura file ARP");
         let ctx = context_arp_file(200, true, Some(path.clone()));
-        let start = Instant::now();
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let (_windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
         assert!(
             matches!(value, FetchValue::Alive { .. }),
             "voce ARP completa deve dare Alive: {value:?}"
         );
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "deve terminare entro 2 s"
-        );
         let _ = std::fs::remove_file(&path);
     }
 
-    /// c. Stesso IP con arp_detect disattivato: Dead (la tabella non viene
-    /// consultata).
+    /// Same ARP file entry but with arp_detect off: Dead, because the table
+    /// is not consulted at all. The fake probe returns Dead, so the only way
+    /// to get Alive would be the ARP table.
     #[tokio::test]
     async fn arp_file_con_arp_detect_disattivato_dead() {
         let path = unique_arp_file("off");
         std::fs::write(
             &path,
-            "? (192.0.2.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
+            "? (10.0.0.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]\n",
         )
         .expect("scrittura file ARP");
         let ctx = context_arp_file(200, false, Some(path.clone()));
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let (_windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
         let _ = std::fs::remove_file(&path);
     }
 
-    /// c. File ARP vuoto: nessuna voce, Dead senza errori.
+    /// Empty ARP file: no entry, Dead without errors.
     #[tokio::test]
     async fn arp_file_vuoto_dead() {
         let path = unique_arp_file("empty");
         std::fs::write(&path, "").expect("scrittura file ARP");
         let ctx = context_arp_file(200, true, Some(path.clone()));
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let (_windows, probe) = FakeProbe::returning(FetchValue::Dead);
+        let value = run_detection(&probe, IpAddr::from([10, 0, 0, 1]), &ctx).await;
         assert_eq!(value, FetchValue::Dead);
         let _ = std::fs::remove_file(&path);
     }
 
-    /// d. Cancellazione durante l'attesa di ARP_SETTLE: Dead subito, senza
-    /// attendere la finestra di assestamento ne la lettura della tabella.
+    /// Cancellation during the ARP settle wait: Dead immediately, without
+    /// waiting for the settle window or reading the table. The fake probe
+    /// returns Dead on the first call, so the loop reaches the ARP check
+    /// (arp_detect on, no arp_file: it waits for ARP_SETTLE). The waiter
+    /// cancels as soon as the first probe is recorded, well inside the settle
+    /// window. The 5 s limit is a safety net against hangs, not a measurement
+    /// (T8.2).
     #[tokio::test]
     async fn cancellazione_durante_attesa_arp_morte_subito() {
+        // Reserved address (240.0.0.0/4): it can never appear in the system
+        // ARP table, so the result stays Dead even in the (unexpected) case
+        // that the settle wait were not interrupted in time.
         let ctx = context_retries(100, 1, 5000);
+        let (windows, probe) = FakeProbe::dead_then_pending();
         let cancel = ctx.cancel.clone();
+        let waiter_windows = Arc::clone(&windows);
         tokio::spawn(async move {
-            // Il primo tentativo (100 ms) e gia finito: la cancellazione
-            // arriva durante l'attesa di ARP_SETTLE (300 ms dall'inizio).
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            // Wait for the first attempt to be recorded, then cancel while the
+            // loop is waiting for ARP_SETTLE.
+            while waiter_windows.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
             cancel.cancel();
         });
-        let start = Instant::now();
-        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        let value = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_detection(&probe, IpAddr::from([240, 0, 0, 1]), &ctx),
+        )
+        .await
+        .expect("il test non deve bloccarsi");
         assert_eq!(value, FetchValue::Dead);
         assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "la cancellazione deve terminare subito: {:?}",
-            start.elapsed()
+            !windows.lock().unwrap().is_empty(),
+            "il primo tentativo deve essere stato eseguito"
         );
+    }
+
+    // ---- Real probe against an unroutable address (ignored by default) ----
+
+    /// Real probe against 192.0.2.1 (RFC 5737, documentation range): Dead when
+    /// the address is truly unroutable. Ignored by default because a VPN can
+    /// route the range and make the host answer (T8.2). Run it manually on a
+    /// network without a VPN to verify the real ICMP/TCP path.
+    #[tokio::test]
+    #[ignore = "needs a network where 192.0.2.1 is unroutable (no VPN)"]
+    async fn unroutable_host_is_dead_with_real_probe() {
+        let ctx = ScanContext {
+            config: ScanConfig {
+                timeout_ms: 300,
+                ports: vec![7],
+                retries: 0,
+                ..ScanConfig::default()
+            },
+            cancel: CancellationToken::new(),
+        };
+        let value = PingFetcher.fetch(IpAddr::from([192, 0, 2, 1]), &ctx).await;
+        assert_eq!(value, FetchValue::Dead);
     }
 }
