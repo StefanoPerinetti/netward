@@ -466,9 +466,35 @@ instradato nella VPN e risponde).
 
 ## Fase 9: aspetto e miglioramenti della GUI
 
-- [ ] T9.1 Elenco delle cose da migliorare raccolte dall'autore (da compilare)
-- [ ] T9.2 Aspetto piu curato: tema, spaziature, tipografia, icone della barra
-- [ ] T9.3 Larghezze delle colonne salvate, vedi T6.4
+Obiettivo primario (autore, 2026-12-31): migliorare l'aspetto della GUI. Oggi e il tema
+predefinito di egui, senza nessuna personalizzazione: campi e pulsanti essenziali, poco
+spazio tra gli elementi. Si vuole un'interfaccia piu bella, accattivante e tecnologica.
+Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
+
+- [ ] T9.1 Scelta del look (palette, font, forma dei componenti) dalle bozze; decisione
+      su tema scuro/chiaro (solo uno, oppure Automatico/Scuro/Chiaro nelle Preferenze)
+- [ ] T9.2 Modulo `theme` nella GUI: colori, raggi, ombre, spaziature (`Style`/`Visuals`),
+      font incorporati (licenza libera, da annotare in THIRD-PARTY-LICENSES), applicati a
+      ogni avvio; nessuna nuova dipendenza
+- [ ] T9.3 Barre e controlli: menu, barra IP, pulsanti Start (principale) e Stop (secondario),
+      barra di avanzamento, interruttore "Solo host vivi", ricerca, menu Colonne, barra di
+      stato (messaggi con icona/colore secondo la gravita, non tutto rosso)
+- [ ] T9.4 Tabella: celle su una sola riga con testo troncato con "..." e tooltip con il testo
+      completo (`Label::truncate` + `on_hover_text`): oggi alcune colonne vanno a capo e
+      alzano la riga; altezza riga e padding piu generosi; stato come "pillola" con punto
+      colorato; indicatore di ordinamento disegnato (il font non ha le frecce); righe
+      "dead" attenuate; ombreggiatura alternata
+- [ ] T9.5 Finestre Preferenze ed Esporta con lo stesso stile; campo "Porte di rilevamento"
+      non troncato; suggerimenti (hint) leggibili
+- [ ] T9.6 Memorizzare dimensione (e posizione, e stato massimizzato) della finestra nel file
+      delle impostazioni e ripristinarle all'avvio; verificare che la finestra entri in uno
+      schermo disponibile (altrimenti ridurre/riposizionare); senza nuove dipendenze
+      (non usare la funzione `persistence` di eframe)
+- [ ] T9.7 Larghezze delle colonne ricordate tra le sessioni (vedi T6.4)
+- [ ] T9.8 Ordinamento predefinito con gli host vivi in cima; filtro "solo vivi" ben visibile
+- [ ] T9.9 macOS 27: se MAC e Vendor sono vuoti per tutti gli host vivi, avviso con il comando
+      `arp -an | netward ... --arp-file -` (la GUI non legge stdin: valutare un campo
+      "Tabella ARP da file" nelle Preferenze)
 
 ## Fase 10: nuove funzionalita
 
