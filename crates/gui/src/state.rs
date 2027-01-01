@@ -247,6 +247,30 @@ impl Preferences {
             Err(e) => Err(i18n::describe_port_error(&e)),
         }
     }
+
+    /// Validates the ARP table file path (T9.9-B1), called when the user
+    /// presses "Apply" in the Preferences dialog. An empty or spaces-only
+    /// text is valid (the system table is used). Otherwise the trimmed
+    /// text must be an existing regular file; only the metadata is
+    /// checked, the file is never opened or read. The "-" stdin marker is
+    /// not special in the GUI: it is an ordinary path that does not
+    /// exist, so it fails like any other missing file.
+    // Not called yet: T9.9-B2 wires it into the "Apply" button in app.rs.
+    #[allow(dead_code)]
+    pub fn validate_arp_file(&self) -> Result<(), String> {
+        let path = self.arp_file_text.trim();
+        if path.is_empty() {
+            return Ok(());
+        }
+        let is_file = std::fs::metadata(path).map(|m| m.is_file());
+        match is_file {
+            Ok(true) => Ok(()),
+            _ => Err(i18n::tr_args(
+                "gui_prefs_err_arp_file_missing",
+                &[("path", path)],
+            )),
+        }
+    }
 }
 
 /// Elenco di porte unito da virgole (testo per il campo delle preferenze).
@@ -1885,5 +1909,93 @@ mod tests {
         assert_eq!(s.column_widths().len(), 2);
         assert!(s.column_widths().contains_key(Column::Ip.name()));
         assert!(s.column_widths().contains_key(Column::Status.name()));
+    }
+
+    /// T9.9-B1: unique temp path for the ARP file validation tests
+    /// (pid plus a counter, like the other tests in this crate).
+    fn unique_arp_test_path(tag: &str) -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::env::temp_dir().join(format!(
+            "netward_state_arp_{tag}_{}_{}",
+            std::process::id(),
+            n
+        ))
+    }
+
+    /// T9.9-B1: an empty or spaces-only ARP file text is valid (system
+    /// table, no file check).
+    #[test]
+    fn validate_arp_file_empty_or_spaces_only_is_ok() {
+        let p = Preferences {
+            arp_file_text: String::new(),
+            ..Preferences::default()
+        };
+        assert!(p.validate_arp_file().is_ok());
+        let p = Preferences {
+            arp_file_text: "   ".to_string(),
+            ..Preferences::default()
+        };
+        assert!(p.validate_arp_file().is_ok());
+    }
+
+    /// T9.9-B1: an existing regular file is valid, even with surrounding
+    /// spaces in the text (the file content is never read).
+    #[test]
+    fn validate_arp_file_existing_file_is_ok() {
+        let path = unique_arp_test_path("ok");
+        std::fs::write(&path, b"? (192.0.2.1) at 0:0:0:0:0:1 on en0").expect("test file written");
+        let p = Preferences {
+            arp_file_text: path.to_string_lossy().into_owned(),
+            ..Preferences::default()
+        };
+        assert!(p.validate_arp_file().is_ok());
+        // Surrounding spaces are trimmed before the check.
+        let p = Preferences {
+            arp_file_text: format!("  {}  ", path.to_string_lossy()),
+            ..Preferences::default()
+        };
+        assert!(p.validate_arp_file().is_ok());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// T9.9-B1: a missing file is an error whose message contains the
+    /// trimmed path (the "-" stdin marker is not special in the GUI: it
+    /// simply does not exist, like any other path).
+    #[test]
+    fn validate_arp_file_missing_file_is_err_with_path() {
+        let path = unique_arp_test_path("missing");
+        let p = Preferences {
+            arp_file_text: format!("  {}  ", path.to_string_lossy()),
+            ..Preferences::default()
+        };
+        let err = p.validate_arp_file().expect_err("atteso errore");
+        assert!(
+            err.contains(&path.to_string_lossy().to_string()),
+            "msg: {err}"
+        );
+        let p = Preferences {
+            arp_file_text: "-".to_string(),
+            ..Preferences::default()
+        };
+        let err = p.validate_arp_file().expect_err("atteso errore");
+        assert!(err.contains("-"), "msg: {err}");
+    }
+
+    /// T9.9-B1: an existing directory is not a regular file: error.
+    #[test]
+    fn validate_arp_file_directory_is_err() {
+        let dir = unique_arp_test_path("dir");
+        std::fs::create_dir_all(&dir).expect("test dir created");
+        let p = Preferences {
+            arp_file_text: dir.to_string_lossy().into_owned(),
+            ..Preferences::default()
+        };
+        let err = p.validate_arp_file().expect_err("atteso errore");
+        assert!(
+            err.contains(&dir.to_string_lossy().to_string()),
+            "msg: {err}"
+        );
+        let _ = std::fs::remove_dir(&dir);
     }
 }
