@@ -1297,80 +1297,85 @@ impl App {
         });
     }
 
-    /// Finestra "Esporta...": percorso del file, formato e pulsante Salva.
+    /// "Export..." modal dialog (T9.5-D1): file path, format and the
+    /// Save/Cancel buttons. Shown with `egui::Modal` instead of
+    /// `egui::Window`: the backdrop dims the main window and blocks its
+    /// clicks and keyboard input while the dialog is open, and the modal
+    /// is always centered. Esc and a click on the backdrop close the
+    /// dialog without exporting; "Save" closes only when the export
+    /// succeeds; "Cancel" closes without exporting. The export logic
+    /// (`browse_export`, `do_export`, `set_export_format`) is unchanged.
     fn show_export_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.export_open;
-        // La richiesta di chiusura passa da un flag: `open` e borrowato da
-        // `Window::open` per tutta la durata di `show`.
+        if !self.export_open {
+            return;
+        }
+        // Close requests go through a single flag, set inside the content
+        // closure and checked after `show` returns.
         let mut close_requested = false;
-        // Id fisso (non derivato dal titolo): cambiare lingua non azzera
-        // posizione e stato della finestra (T7.6). `Id::unique` e l'equivalente
-        // non deprecato di `Id::new` (hash con semi fissi: id stabile).
-        egui::Window::new(i18n::tr("gui_export_title"))
-            .id(egui::Id::unique("export_window"))
-            .open(&mut open)
-            .resizable(false)
-            // T9.5-A: no collapse arrow; open centered in the app window
-            // (pivot CENTER_CENTER + default_pos at the content rect
-            // center). No anchor, so the window stays movable.
-            .collapsible(false)
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
-            .show(ctx, |ui| {
-                // T9.5-C: two-column grid (label, control) so the path
-                // field and the format ComboBox start at the same x.
-                egui::Grid::new("export_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 10.0])
-                    .show(ui, |ui| {
-                        ui.label(i18n::tr("gui_export_path"));
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.export_path)
-                                    .desired_width(320.0)
-                                    .min_size(egui::vec2(320.0, 28.0)),
-                            );
-                            if ui.button(i18n::tr("gui_export_browse")).clicked() {
-                                self.browse_export();
+        // Fixed id (not derived from the title): changing language does not
+        // reset the modal (T7.6). `Id::unique` is the non-deprecated
+        // equivalent of `Id::new` in egui 0.38 (stable id, fixed seeds).
+        let response = egui::Modal::new(egui::Id::unique("export_modal")).show(ctx, |ui| {
+            ui.heading(i18n::tr("gui_export_title"));
+            ui.separator();
+            // T9.5-C: two-column grid (label, control) so the path
+            // field and the format ComboBox start at the same x.
+            egui::Grid::new("export_grid")
+                .num_columns(2)
+                .spacing([12.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label(i18n::tr("gui_export_path"));
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.export_path)
+                                .desired_width(320.0)
+                                .min_size(egui::vec2(320.0, 28.0)),
+                        );
+                        if ui.button(i18n::tr("gui_export_browse")).clicked() {
+                            self.browse_export();
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(i18n::tr("gui_export_format"));
+                    // Le etichette dei formati (CSV, JSON, TXT) non si
+                    // traducono: sono nomi di formato (T7.6).
+                    egui::ComboBox::from_id_salt("export_format")
+                        .selected_text(export_format_name(self.export_format))
+                        .width(160.0)
+                        .show_ui(ui, |ui| {
+                            for format in [ExportFormat::Csv, ExportFormat::Json, ExportFormat::Txt]
+                            {
+                                let selected = self.export_format == format;
+                                if ui
+                                    .selectable_label(selected, export_format_name(format))
+                                    .clicked()
+                                {
+                                    self.set_export_format(format);
+                                }
                             }
                         });
-                        ui.end_row();
-                        ui.label(i18n::tr("gui_export_format"));
-                        // Le etichette dei formati (CSV, JSON, TXT) non si
-                        // traducono: sono nomi di formato (T7.6).
-                        egui::ComboBox::from_id_salt("export_format")
-                            .selected_text(export_format_name(self.export_format))
-                            .width(160.0)
-                            .show_ui(ui, |ui| {
-                                for format in
-                                    [ExportFormat::Csv, ExportFormat::Json, ExportFormat::Txt]
-                                {
-                                    let selected = self.export_format == format;
-                                    if ui
-                                        .selectable_label(selected, export_format_name(format))
-                                        .clicked()
-                                    {
-                                        self.set_export_format(format);
-                                    }
-                                }
-                            });
-                        ui.end_row();
-                    });
-                // T9.5-A: 8 pt above the button row; "Salva" is the primary
-                // button. The click logic is unchanged.
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if widgets::primary_button(ui, &i18n::tr("gui_export_save"), true).clicked()
-                        && self.do_export()
-                    {
-                        close_requested = true;
-                    }
+                    ui.end_row();
                 });
+            // T9.5-A: 8 pt above the button row; "Salva" is the primary
+            // button. The click logic is unchanged.
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if widgets::primary_button(ui, &i18n::tr("gui_export_save"), true).clicked()
+                    && self.do_export()
+                {
+                    close_requested = true;
+                }
+                // T9.5-D1: "Cancel" closes the modal without exporting.
+                if widgets::secondary_button(ui, &i18n::tr("gui_export_cancel"), true).clicked() {
+                    close_requested = true;
+                }
             });
-        if close_requested {
-            open = false;
+        });
+        // T9.5-D1: Esc and a click on the backdrop close without exporting.
+        if response.should_close() {
+            close_requested = true;
         }
-        self.export_open = open;
+        self.export_open = !close_requested;
     }
 
     /// Cambia il formato di export della finestra "Esporta...": se il formato
