@@ -1306,32 +1306,45 @@ impl App {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_export_path"));
-                    ui.text_edit_singleline(&mut self.export_path);
-                    if ui.button(i18n::tr("gui_export_browse")).clicked() {
-                        self.browse_export();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i18n::tr("gui_export_format"));
-                    // Le etichette dei formati (CSV, JSON, TXT) non si
-                    // traducono: sono nomi di formato (T7.6).
-                    egui::ComboBox::from_id_salt("export_format")
-                        .selected_text(export_format_name(self.export_format))
-                        .show_ui(ui, |ui| {
-                            for format in [ExportFormat::Csv, ExportFormat::Json, ExportFormat::Txt]
-                            {
-                                let selected = self.export_format == format;
-                                if ui
-                                    .selectable_label(selected, export_format_name(format))
-                                    .clicked()
-                                {
-                                    self.set_export_format(format);
-                                }
+                // T9.5-C: two-column grid (label, control) so the path
+                // field and the format ComboBox start at the same x.
+                egui::Grid::new("export_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 10.0])
+                    .show(ui, |ui| {
+                        ui.label(i18n::tr("gui_export_path"));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.export_path)
+                                    .desired_width(320.0)
+                                    .min_size(egui::vec2(320.0, 28.0)),
+                            );
+                            if ui.button(i18n::tr("gui_export_browse")).clicked() {
+                                self.browse_export();
                             }
                         });
-                });
+                        ui.end_row();
+                        ui.label(i18n::tr("gui_export_format"));
+                        // Le etichette dei formati (CSV, JSON, TXT) non si
+                        // traducono: sono nomi di formato (T7.6).
+                        egui::ComboBox::from_id_salt("export_format")
+                            .selected_text(export_format_name(self.export_format))
+                            .width(160.0)
+                            .show_ui(ui, |ui| {
+                                for format in
+                                    [ExportFormat::Csv, ExportFormat::Json, ExportFormat::Txt]
+                                {
+                                    let selected = self.export_format == format;
+                                    if ui
+                                        .selectable_label(selected, export_format_name(format))
+                                        .clicked()
+                                    {
+                                        self.set_export_format(format);
+                                    }
+                                }
+                            });
+                        ui.end_row();
+                    });
                 // T9.5-A: 8 pt above the button row; "Salva" is the primary
                 // button. The click logic is unchanged.
                 ui.add_space(8.0);
@@ -1494,42 +1507,50 @@ impl App {
                     PrefsTab::Application => {
                         let items = language_items();
                         let selected = language_selected_label(&self.language);
-                        ui.horizontal(|ui| {
-                            ui.label(i18n::tr("gui_prefs_language"));
-                            egui::ComboBox::from_id_salt("prefs_language")
-                                .selected_text(selected)
-                                .show_ui(ui, |ui| {
-                                    for (code, label) in &items {
-                                        if ui
-                                            .selectable_label(*code == self.language, label)
-                                            .clicked()
-                                        {
-                                            self.set_language(code);
-                                        }
-                                    }
-                                });
-                        });
                         // T9.2b: theme selector, applied and saved
                         // immediately (like the language; Cancel does
                         // not undo it). Fixed id: changing language
                         // does not change the widget identity.
                         let theme_items = theme_items();
                         let theme_selected = theme_selected_label(self.theme);
-                        ui.horizontal(|ui| {
-                            ui.label(i18n::tr("gui_prefs_theme"));
-                            egui::ComboBox::from_id_salt("prefs_theme")
-                                .selected_text(theme_selected)
-                                .show_ui(ui, |ui| {
-                                    for (choice, label) in &theme_items {
-                                        if ui
-                                            .selectable_label(self.theme == *choice, label)
-                                            .clicked()
-                                        {
-                                            self.set_theme(ctx, *choice);
+                        // T9.5-C: two-column grid (label, control) so the
+                        // two ComboBoxes start at the same x. Same width
+                        // (160 pt) for both selectors.
+                        egui::Grid::new("prefs_app_grid")
+                            .num_columns(2)
+                            .spacing([12.0, 10.0])
+                            .show(ui, |ui| {
+                                ui.label(i18n::tr("gui_prefs_language"));
+                                egui::ComboBox::from_id_salt("prefs_language")
+                                    .selected_text(selected)
+                                    .width(160.0)
+                                    .show_ui(ui, |ui| {
+                                        for (code, label) in &items {
+                                            if ui
+                                                .selectable_label(*code == self.language, label)
+                                                .clicked()
+                                            {
+                                                self.set_language(code);
+                                            }
                                         }
-                                    }
-                                });
-                        });
+                                    });
+                                ui.end_row();
+                                ui.label(i18n::tr("gui_prefs_theme"));
+                                egui::ComboBox::from_id_salt("prefs_theme")
+                                    .selected_text(theme_selected)
+                                    .width(160.0)
+                                    .show_ui(ui, |ui| {
+                                        for (choice, label) in &theme_items {
+                                            if ui
+                                                .selectable_label(self.theme == *choice, label)
+                                                .clicked()
+                                            {
+                                                self.set_theme(ctx, *choice);
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                            });
                     }
                     // T9.2a: "Scanning" tab, all the scan fields in a
                     // two-column grid (label, control) with generous
