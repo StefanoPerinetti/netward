@@ -21,6 +21,7 @@ use netward_core::{
     target::parse_targets,
 };
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -585,6 +586,10 @@ struct LoadedConfig {
     window_width: Option<f32>,
     window_height: Option<f32>,
     window_maximized: bool,
+    /// Column widths (T9.7-C2): already sanitized by
+    /// `settings::load_structured`; empty when the file is missing or
+    /// unreadable.
+    column_widths: BTreeMap<String, f32>,
     /// Errori di caricamento del file, senza testo (in ordine).
     load_errors: Vec<settings::LoadError>,
     /// Preferenze originali non valide, se la validazione e fallita.
@@ -607,6 +612,8 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
     let mut window_width = None;
     let mut window_height = None;
     let mut window_maximized = false;
+    // Column widths (T9.7-C2): empty until a settings file says otherwise.
+    let mut column_widths = BTreeMap::new();
     let mut load_errors = Vec::new();
     let mut invalid_prefs = None;
     if let Some(path) = config_path {
@@ -626,6 +633,7 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
         window_width = s.window_width;
         window_height = s.window_height;
         window_maximized = s.window_maximized;
+        column_widths = s.column_widths;
         prefs = p;
         only_alive = only;
         visible_columns = cols;
@@ -641,6 +649,7 @@ fn load_config(config_path: Option<&Path>) -> LoadedConfig {
         window_width,
         window_height,
         window_maximized,
+        column_widths,
         load_errors,
         invalid_prefs,
     }
@@ -718,6 +727,9 @@ impl App {
         }
         state.set_only_alive(loaded.only_alive);
         state.visible_columns = loaded.visible_columns;
+        // Column widths (T9.7-C2): the sanitized map from the settings
+        // file replaces the empty in-memory one.
+        state.set_column_widths(loaded.column_widths);
         if !messages.is_empty() {
             let msg = messages.join(" ");
             let merged = if state.status_message.is_empty() {
@@ -788,6 +800,9 @@ impl App {
         s.window_width = Some(self.last_normal_size.0);
         s.window_height = Some(self.last_normal_size.1);
         s.window_maximized = self.window_maximized;
+        // Column widths (T9.7-C2): the widths tracked by the GUI, so a
+        // save does not wipe the widths already stored in the file.
+        s.column_widths = self.state.column_widths().clone();
         if let Err(e) = settings::save_to(&path, &s) {
             // Prefisso tradotto (T7.7); il dettaglio (gia tradotto da
             // `settings::save_to`) resta com'e nel segnaposto `{detail}`.
@@ -2710,6 +2725,65 @@ mod tests {
         assert_eq!(app.end_ip, "10.0.0.9");
         assert_eq!(app.prefs.timeout_ms, 500);
         assert!(app.state.status_message.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// T9.7-C2: the `[column_widths]` table of the settings file is
+    /// loaded into the state at startup (keyed by `Column::name()`).
+    #[test]
+    fn with_config_path_loads_column_widths_from_file() {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("netward_gui_app_cw_{}_{}", std::process::id(), n));
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).expect("test dir created");
+        std::fs::write(&path, "[column_widths]\nIp = 150.0\n").expect("test file written");
+        let app = App::with_config_path(Some(path.clone()));
+        assert_eq!(app.state.column_width(Column::Ip), Some(150.0));
+        // Columns not in the file keep no saved width.
+        assert_eq!(app.state.column_width(Column::Rtt), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// T9.7-C2: `save_settings` writes the tracked column widths, so a
+    /// reload of the same file finds them again.
+    #[test]
+    fn save_settings_persists_column_widths() {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "netward_gui_app_cw_save_{}_{}",
+            std::process::id(),
+            n
+        ));
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).expect("test dir created");
+        let mut app = App::with_config_path(Some(path.clone()));
+        app.state.set_column_width(Column::Ip, 150.0);
+        app.save_settings();
+        // Reloading the file: the width is present.
+        let reloaded = App::with_config_path(Some(path.clone()));
+        assert_eq!(reloaded.state.column_width(Column::Ip), Some(150.0));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// T9.7-C2: an absurd width in the file (above the maximum) is
+    /// discarded by the sanitizer: no saved width after startup.
+    #[test]
+    fn with_config_path_discards_absurd_column_width() {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "netward_gui_app_cw_bad_{}_{}",
+            std::process::id(),
+            n
+        ));
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).expect("test dir created");
+        std::fs::write(&path, "[column_widths]\nIp = 5000.0\n").expect("test file written");
+        let app = App::with_config_path(Some(path.clone()));
+        assert_eq!(app.state.column_width(Column::Ip), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 

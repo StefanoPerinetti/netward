@@ -284,8 +284,6 @@ pub struct AppState {
     /// Saved column widths (T9.7-C1), keyed by `Column::name()`. Pure
     /// in-memory state: loading and saving the settings file happen
     /// elsewhere; only finite, positive widths are stored here.
-    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
-    #[allow(dead_code)]
     column_widths: BTreeMap<String, f32>,
 }
 
@@ -456,15 +454,11 @@ impl AppState {
     }
     /// Replaces the whole width map (T9.7-C1); used when the settings
     /// file is loaded.
-    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
-    #[allow(dead_code)]
     pub fn set_column_widths(&mut self, widths: BTreeMap<String, f32>) {
         self.column_widths = widths;
     }
     /// The current width map, for saving to the settings file
     /// (T9.7-C1). Keyed by `Column::name()`.
-    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
-    #[allow(dead_code)]
     pub fn column_widths(&self) -> &BTreeMap<String, f32> {
         &self.column_widths
     }
