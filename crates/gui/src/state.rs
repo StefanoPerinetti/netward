@@ -4,6 +4,7 @@ use netward_core::{
     result::{FetchValue, HostResult, ScanEvent},
 };
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +281,12 @@ pub struct AppState {
     pub status_severity: StatusSeverity,
     view: Vec<usize>,
     dirty: bool,
+    /// Saved column widths (T9.7-C1), keyed by `Column::name()`. Pure
+    /// in-memory state: loading and saving the settings file happen
+    /// elsewhere; only finite, positive widths are stored here.
+    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
+    #[allow(dead_code)]
+    column_widths: BTreeMap<String, f32>,
 }
 
 impl AppState {
@@ -303,6 +310,9 @@ impl AppState {
             status_severity: StatusSeverity::Info,
             view: Vec::new(),
             dirty: false,
+            // Column widths (T9.7-C1): empty until the user resizes a
+            // column or the settings file is loaded.
+            column_widths: BTreeMap::new(),
         }
     }
     /// Svuota risultati e contatori e passa a Running.
@@ -419,6 +429,44 @@ impl AppState {
                 .position(|&a| a == *c)
                 .unwrap_or(usize::MAX)
         });
+    }
+    /// Saved width of a column, if any (T9.7-C1). The map is keyed by
+    /// `Column::name()`, the stable identifier used in the settings file.
+    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
+    #[allow(dead_code)]
+    pub fn column_width(&self, col: Column) -> Option<f32> {
+        self.column_widths.get(col.name()).copied()
+    }
+    /// Stores the width of a column (T9.7-C1). Only finite, positive
+    /// values are saved; NaN, infinite, zero and negative widths are
+    /// ignored (the previous value, if any, stays unchanged).
+    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
+    #[allow(dead_code)]
+    pub fn set_column_width(&mut self, col: Column, width: f32) {
+        if width.is_finite() && width > 0.0 {
+            self.column_widths.insert(col.name().to_string(), width);
+        }
+    }
+    /// Removes the saved width of a column (T9.7-C1); a no-op when the
+    /// column has no saved width.
+    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
+    #[allow(dead_code)]
+    pub fn clear_column_width(&mut self, col: Column) {
+        self.column_widths.remove(col.name());
+    }
+    /// Replaces the whole width map (T9.7-C1); used when the settings
+    /// file is loaded.
+    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
+    #[allow(dead_code)]
+    pub fn set_column_widths(&mut self, widths: BTreeMap<String, f32>) {
+        self.column_widths = widths;
+    }
+    /// The current width map, for saving to the settings file
+    /// (T9.7-C1). Keyed by `Column::name()`.
+    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
+    #[allow(dead_code)]
+    pub fn column_widths(&self) -> &BTreeMap<String, f32> {
+        &self.column_widths
     }
 }
 
@@ -1727,5 +1775,71 @@ mod tests {
         s.apply_event(ScanEvent::Finished);
         assert_eq!(s.status_message, "attenzione");
         assert_eq!(s.status_severity, StatusSeverity::Warning);
+    }
+
+    /// T9.7-C1: a fresh state has no saved column widths.
+    #[test]
+    fn column_width_empty_map_returns_none() {
+        let s = AppState::new();
+        assert_eq!(s.column_width(Column::Ip), None);
+        assert!(s.column_widths().is_empty());
+    }
+
+    /// T9.7-C1: set then get returns the saved width.
+    #[test]
+    fn set_then_get_column_width_returns_some() {
+        let mut s = AppState::new();
+        s.set_column_width(Column::Rtt, 95.5);
+        assert_eq!(s.column_width(Column::Rtt), Some(95.5));
+    }
+
+    /// T9.7-C1: NaN, infinite, zero and negative widths are not saved.
+    #[test]
+    fn set_column_width_ignores_invalid_values() {
+        let mut s = AppState::new();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -3.0] {
+            s.set_column_width(Column::Ip, bad);
+            assert_eq!(s.column_width(Column::Ip), None, "valore: {bad}");
+        }
+        assert!(s.column_widths().is_empty());
+    }
+
+    /// T9.7-C1: clear removes the saved width; clearing an absent
+    /// column is a no-op.
+    #[test]
+    fn clear_column_width_removes_the_saved_width() {
+        let mut s = AppState::new();
+        s.set_column_width(Column::Hostname, 220.0);
+        s.clear_column_width(Column::Hostname);
+        assert_eq!(s.column_width(Column::Hostname), None);
+        s.clear_column_width(Column::Hostname);
+        assert!(s.column_widths().is_empty());
+    }
+
+    /// T9.7-C1: set_column_widths replaces the whole map (used when the
+    /// settings file is loaded).
+    #[test]
+    fn set_column_widths_replaces_the_whole_map() {
+        let mut s = AppState::new();
+        s.set_column_width(Column::Ip, 130.0);
+        let mut widths = BTreeMap::new();
+        widths.insert("RTT".to_string(), 60.0);
+        s.set_column_widths(widths);
+        assert_eq!(s.column_width(Column::Ip), None);
+        assert_eq!(s.column_width(Column::Rtt), Some(60.0));
+        assert_eq!(s.column_widths().len(), 1);
+    }
+
+    /// T9.7-C1: different columns use different keys (`Column::name()`).
+    #[test]
+    fn different_columns_use_different_keys() {
+        let mut s = AppState::new();
+        s.set_column_width(Column::Ip, 130.0);
+        s.set_column_width(Column::Status, 96.0);
+        assert_eq!(s.column_width(Column::Ip), Some(130.0));
+        assert_eq!(s.column_width(Column::Status), Some(96.0));
+        assert_eq!(s.column_widths().len(), 2);
+        assert!(s.column_widths().contains_key(Column::Ip.name()));
+        assert!(s.column_widths().contains_key(Column::Status.name()));
     }
 }
