@@ -430,6 +430,14 @@ fn tab_after_apply(current: PrefsTab, validation_ok: bool) -> PrefsTab {
     }
 }
 
+/// T9.9-B2: full validation of the preferences draft used by the
+/// "Apply" button: the config conversion (ports, threads, retries, ...)
+/// plus the ARP table file check (T9.9-B1). Pure function, tested.
+fn validate_prefs_draft(p: &Preferences) -> Result<(), String> {
+    p.to_config().map(|_| ())?;
+    p.validate_arp_file()
+}
+
 /// T9.5-D2: Esc closes the Preferences modal only when it is the topmost
 /// modal, no popup (e.g. a ComboBox dropdown) is open and Esc was
 /// pressed. With a dropdown open, Esc closes the dropdown first, not the
@@ -446,11 +454,13 @@ fn prefs_escape_closes(is_top_modal: bool, any_popup_open: bool, escape_pressed:
 /// The maximum rounded up to the next multiple of 10 is used.
 const PREFS_CONTENT_WIDTH: f32 = 630.0;
 /// T9.5-D3: fixed natural height of the Preferences tab content (see
-/// `PREFS_CONTENT_WIDTH`). Measured on the "Scanning" tab: 392 pt in
-/// both languages, rounded up to 400. The tab content is wrapped in a
-/// scroll area of this height, so the shorter "Application" tab leaves
-/// empty space below instead of shrinking the window.
-const PREFS_CONTENT_HEIGHT: f32 = 400.0;
+/// `PREFS_CONTENT_WIDTH`). T9.9-B2: re-measured on the "Scanning" tab
+/// with a headless egui pass (real fonts via `theme::install`, a 2000 pt
+/// virtual window, several passes until the height is stable): 433 pt in
+/// both languages, already a whole point. The tab content is wrapped in
+/// a scroll area of this height, so the shorter "Application" tab
+/// (74 pt) leaves empty space below instead of shrinking the window.
+const PREFS_CONTENT_HEIGHT: f32 = 433.0;
 /// T9.5-D3b: number of text lines reserved for the error message in
 /// the Preferences modal. The space is always reserved (also when
 /// there is no error), so the modal height never changes when Apply
@@ -1593,6 +1603,29 @@ impl App {
         }
     }
 
+    /// T9.9-B2: opens the system file dialog for the ARP table file
+    /// ("Browse" button in the Scanning tab). The initial directory is
+    /// the folder of the file already in the text field, when the text
+    /// is not empty and that folder exists. If the user picks a file,
+    /// its path (lossy) is written to `prefs_draft.arp_file_text`;
+    /// cancelling changes nothing. The synchronous call runs on the UI
+    /// thread, like `browse_export` (the rfd docs recommend the main
+    /// thread of a windowed app).
+    fn browse_arp_file(&mut self) {
+        let mut dialog = rfd::FileDialog::new().set_title(i18n::tr("gui_prefs_arp_file"));
+        let trimmed = self.prefs_draft.arp_file_text.trim();
+        if !trimmed.is_empty() {
+            if let Some(dir) = Path::new(trimmed).parent() {
+                if dir.is_dir() {
+                    dialog = dialog.set_directory(dir);
+                }
+            }
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.prefs_draft.arp_file_text = path.to_string_lossy().into_owned();
+        }
+    }
+
     /// Esegue l'export su TUTTE le righe (non solo le visibili), ordinate
     /// per IP. Scrive l'esito in `state.status_message` e restituisce true
     /// se il file e stato scritto (la finestra si chiude solo cosi).
@@ -1879,6 +1912,40 @@ impl App {
                                 i18n::tr("gui_prefs_arp_detect"),
                             )
                             .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
+                            // T9.9-B2: ARP table file row, right below the
+                            // ARP checkbox. Same grid style as the two grids
+                            // above (min_col_width 210, spacing [12, 10]) with
+                            // a unique id. The row fits inside
+                            // PREFS_CONTENT_WIDTH: 210 + 12 + 290 (text field)
+                            // + the Browse button.
+                            ui.add_space(6.0);
+                            egui::Grid::new(egui::Id::unique("prefs_scan_grid_arp_file"))
+                                .num_columns(2)
+                                .min_col_width(210.0)
+                                .spacing([12.0, 10.0])
+                                .show(ui, |ui| {
+                                    ui.label(i18n::tr("gui_prefs_arp_file"))
+                                        .on_hover_text(i18n::tr("gui_prefs_arp_file_hint"));
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized(
+                                            [290.0, 28.0],
+                                            egui::TextEdit::singleline(
+                                                &mut self.prefs_draft.arp_file_text,
+                                            ),
+                                        )
+                                        .on_hover_text(i18n::tr("gui_prefs_arp_file_hint"));
+                                        if widgets::secondary_button(
+                                            ui,
+                                            &i18n::tr("gui_prefs_arp_file_browse"),
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.browse_arp_file();
+                                        }
+                                    });
+                                    ui.end_row();
+                                });
                         }
                     }
                 });
@@ -1907,7 +1974,10 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if widgets::primary_button(ui, &i18n::tr("gui_prefs_apply"), true).clicked() {
-                    match self.prefs_draft.to_config() {
+                    // T9.9-B2: full draft validation (config conversion plus
+                    // the ARP table file check); the error goes in the same
+                    // reserved slot as before.
+                    match validate_prefs_draft(&self.prefs_draft) {
                         Ok(_) => {
                             self.prefs = self.prefs_draft.clone();
                             self.prefs_error.clear();
@@ -2319,6 +2389,66 @@ mod tests {
         );
         // 300 pt: the window is too short, the content stays at the minimum.
         assert_eq!(prefs_content_height(300.0), PREFS_MIN_CONTENT_HEIGHT);
+    }
+
+    /// T9.9-B2: unique temp path for the ARP file draft validation tests
+    /// (pid plus a counter, like the other tests in this crate).
+    fn unique_arp_draft_path(tag: &str) -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::env::temp_dir().join(format!(
+            "netward_app_arp_{tag}_{}_{}",
+            std::process::id(),
+            n
+        ))
+    }
+
+    /// T9.9-B2: default preferences pass the full draft validation.
+    #[test]
+    fn validate_prefs_draft_default_is_ok() {
+        let p = Preferences::default();
+        assert!(validate_prefs_draft(&p).is_ok());
+    }
+
+    /// T9.9-B2: invalid ports fail the draft validation (the config
+    /// conversion error comes first).
+    #[test]
+    fn validate_prefs_draft_invalid_ports_is_err() {
+        let p = Preferences {
+            ports_text: "abc".to_string(),
+            ..Preferences::default()
+        };
+        assert!(validate_prefs_draft(&p).is_err());
+    }
+
+    /// T9.9-B2: a missing ARP file fails with the path in the message
+    /// (the path is in the temp folder and is never created).
+    #[test]
+    fn validate_prefs_draft_missing_arp_file_is_err_with_path() {
+        let path = unique_arp_draft_path("missing");
+        let p = Preferences {
+            arp_file_text: path.to_string_lossy().into_owned(),
+            ..Preferences::default()
+        };
+        let err = validate_prefs_draft(&p).expect_err("expected error");
+        assert!(
+            err.contains(&path.to_string_lossy().to_string()),
+            "msg: {err}"
+        );
+    }
+
+    /// T9.9-B2: an existing ARP file passes the draft validation (the
+    /// file is created in the temp folder and removed afterwards).
+    #[test]
+    fn validate_prefs_draft_existing_arp_file_is_ok() {
+        let path = unique_arp_draft_path("ok");
+        std::fs::write(&path, b"? (192.0.2.1) at 0:0:0:0:0:1 on en0").expect("test file written");
+        let p = Preferences {
+            arp_file_text: path.to_string_lossy().into_owned(),
+            ..Preferences::default()
+        };
+        assert!(validate_prefs_draft(&p).is_ok());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

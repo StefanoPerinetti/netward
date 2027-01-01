@@ -255,8 +255,6 @@ impl Preferences {
     /// checked, the file is never opened or read. The "-" stdin marker is
     /// not special in the GUI: it is an ordinary path that does not
     /// exist, so it fails like any other missing file.
-    // Not called yet: T9.9-B2 wires it into the "Apply" button in app.rs.
-    #[allow(dead_code)]
     pub fn validate_arp_file(&self) -> Result<(), String> {
         let path = self.arp_file_text.trim();
         if path.is_empty() {
