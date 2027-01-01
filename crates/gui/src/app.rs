@@ -1299,6 +1299,12 @@ impl App {
             .id(egui::Id::unique("export_window"))
             .open(&mut open)
             .resizable(false)
+            // T9.5-A: no collapse arrow; open centered in the app window
+            // (pivot CENTER_CENTER + default_pos at the content rect
+            // center). No anchor, so the window stays movable.
+            .collapsible(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(i18n::tr("gui_export_path"));
@@ -1326,8 +1332,13 @@ impl App {
                             }
                         });
                 });
+                // T9.5-A: 8 pt above the button row; "Salva" is the primary
+                // button. The click logic is unchanged.
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(i18n::tr("gui_export_save")).clicked() && self.do_export() {
+                    if widgets::primary_button(ui, &i18n::tr("gui_export_save"), true).clicked()
+                        && self.do_export()
+                    {
                         close_requested = true;
                     }
                 });
@@ -1450,6 +1461,12 @@ impl App {
             .id(egui::Id::unique("prefs_window"))
             .open(&mut open)
             .resizable(false)
+            // T9.5-A: no collapse arrow; open centered in the app window
+            // (pivot CENTER_CENTER + default_pos at the content rect
+            // center). No anchor, so the window stays movable.
+            .collapsible(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
                 // T9.2a: stable width across tabs, so switching tabs does
                 // not resize the window.
@@ -1593,8 +1610,12 @@ impl App {
                     let error_color = theme::palette(ui.visuals().dark_mode).error;
                     ui.label(egui::RichText::new(&self.prefs_error).color(error_color));
                 }
+                // T9.5-A: 8 pt above the button row; "Applica" is the
+                // primary button, "Annulla" the secondary one. The click
+                // logic is unchanged.
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(i18n::tr("gui_prefs_apply")).clicked() {
+                    if widgets::primary_button(ui, &i18n::tr("gui_prefs_apply"), true).clicked() {
                         match self.prefs_draft.to_config() {
                             Ok(_) => {
                                 self.prefs = self.prefs_draft.clone();
@@ -1612,7 +1633,8 @@ impl App {
                             }
                         }
                     }
-                    if ui.button(i18n::tr("gui_prefs_cancel")).clicked() {
+                    if widgets::secondary_button(ui, &i18n::tr("gui_prefs_cancel"), true).clicked()
+                    {
                         self.prefs_error.clear();
                         close_requested = true;
                     }

@@ -194,6 +194,17 @@ pub fn primary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Res
     ui.add_enabled(enabled, button)
 }
 
+/// A secondary button (T9.5-A): the theme's default fill (the inactive
+/// widget background set by the theme from the palette), same minimum size
+/// (96x34 pt) and corner radius (8 pt) as the primary button. Disabled uses
+/// egui's muted style (`Ui::add_enabled`).
+pub fn secondary_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    let button = egui::Button::new(text)
+        .corner_radius(egui::CornerRadius::same(BUTTON_CORNER_RADIUS as u8))
+        .min_size(egui::vec2(BUTTON_MIN_WIDTH, BUTTON_MIN_HEIGHT));
+    ui.add_enabled(enabled, button)
+}
+
 /// A danger outline button (T9.3): transparent background, border and text in
 /// the palette error color, same size as the primary button. Disabled uses
 /// egui's muted style (`Ui::add_enabled`).
@@ -385,6 +396,13 @@ mod tests {
     fn primary_button_renders_without_panic() {
         egui::__run_test_ui(|ui| {
             let _response = primary_button(ui, "Start", true);
+        });
+    }
+
+    #[test]
+    fn secondary_button_renders_without_panic() {
+        egui::__run_test_ui(|ui| {
+            let _response = secondary_button(ui, "Cancel", true);
         });
     }
 
