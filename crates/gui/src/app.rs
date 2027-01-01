@@ -384,6 +384,27 @@ const PREFS_CONTENT_WIDTH: f32 = 630.0;
 /// scroll area of this height, so the shorter "Application" tab leaves
 /// empty space below instead of shrinking the window.
 const PREFS_CONTENT_HEIGHT: f32 = 400.0;
+/// T9.5-D3b: number of text lines reserved for the error message in
+/// the Preferences modal. The space is always reserved (also when
+/// there is no error), so the modal height never changes when Apply
+/// fails or succeeds. Three lines are reserved because a ~200-character
+/// validation error wraps to three lines at the modal width (measured
+/// with the headless probe: two lines were exactly one line short).
+const PREFS_ERROR_SLOT_LINES: usize = 3;
+/// T9.5-D3b (fix to D3): maximum fraction of the app window height
+/// used by the Preferences tab content. With the default window
+/// (640 pt) the cap is 480 pt, more than the 392 pt natural height of
+/// the "Scanning" tab, so the content is never clipped on a normal
+/// window (with the old 0.6 cap it was 384 pt, less than 392).
+const PREFS_MAX_HEIGHT_FRACTION: f32 = 0.75;
+
+/// T9.5-D3b: height of the Preferences tab content for a given app
+/// window height: the fixed natural height (`PREFS_CONTENT_HEIGHT`),
+/// capped at `PREFS_MAX_HEIGHT_FRACTION` of the window height so the
+/// modal still fits on a short window. Pure function, tested.
+fn prefs_content_height(window_height: f32) -> f32 {
+    PREFS_CONTENT_HEIGHT.min(window_height * PREFS_MAX_HEIGHT_FRACTION)
+}
 
 /// T9.6: window state to persist: the last "normal" inner size and the
 /// maximized flag.
@@ -1540,8 +1561,10 @@ impl App {
             // dimensions whichever tab is selected. `auto_shrink([false,
             // false])` makes the shorter "Application" tab fill the same
             // height (empty below); on a short app window the content
-            // scrolls instead of shrinking the window.
-            let content_height = PREFS_CONTENT_HEIGHT.min(ctx.content_rect().height() * 0.6);
+            // scrolls instead of shrinking the window. T9.5-D3b: the cap
+            // is `PREFS_MAX_HEIGHT_FRACTION` of the window height (see
+            // `prefs_content_height`).
+            let content_height = prefs_content_height(ctx.content_rect().height());
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .max_height(content_height)
@@ -1725,11 +1748,23 @@ impl App {
                 });
             // Error and Apply/Cancel below the tabs: they apply to
             // both tabs (T9.2a).
-            if !self.prefs_error.is_empty() {
-                // Error color from the palette (T9.2b).
-                let error_color = theme::palette(ui.visuals().dark_mode).error;
-                ui.label(egui::RichText::new(&self.prefs_error).color(error_color));
-            }
+            // T9.5-D3b: the error space is ALWAYS reserved (a fixed number
+            // of Body-text lines, `PREFS_ERROR_SLOT_LINES`), so the modal
+            // height never changes when Apply fails. The error text wraps
+            // inside the slot and uses the palette error color (T9.2b);
+            // with no error the slot stays empty.
+            let error_slot_height =
+                ui.text_style_height(&egui::TextStyle::Body) * PREFS_ERROR_SLOT_LINES as f32;
+            ui.scope(|ui| {
+                ui.set_min_height(error_slot_height);
+                if !self.prefs_error.is_empty() {
+                    let error_color = theme::palette(ui.visuals().dark_mode).error;
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&self.prefs_error).color(error_color))
+                            .wrap(),
+                    );
+                }
+            });
             // T9.5-A: 8 pt above the button row; "Applica" is the
             // primary button, "Annulla" the secondary one. The click
             // logic is unchanged.
@@ -2112,6 +2147,17 @@ mod tests {
                 "is_top_modal={is_top_modal}, any_popup_open={any_popup_open}, escape_pressed={escape_pressed}"
             );
         }
+    }
+
+    /// T9.5-D3b: the tab content height is the fixed natural height
+    /// (400 pt) on a tall window, capped at 0.75 of the window height
+    /// on a short one: 640 -> 400 (480 capped to 400), 400 -> 300,
+    /// 2000 -> 400.
+    #[test]
+    fn prefs_content_height_caps_at_fraction_of_window_height() {
+        assert_eq!(prefs_content_height(640.0), 400.0);
+        assert_eq!(prefs_content_height(400.0), 300.0);
+        assert_eq!(prefs_content_height(2000.0), 400.0);
     }
 
     #[test]
