@@ -369,6 +369,20 @@ impl AppState {
         self.status_severity = severity;
         self.status_message = message;
     }
+    // T9.9-C1: not used yet; used from T9.9-C2, remove this allow then.
+    #[allow(dead_code)]
+    /// Shows the "no MAC found" hint in the status bar when
+    /// `arp_hint_needed` is true (T9.9-C1): the message is merged with
+    /// any existing one (" | ") and the severity is raised to at least
+    /// Warning (same schema as `ScanEvent::Finished` with
+    /// `error_summary_message`). Does not change `phase` or `rows`.
+    pub fn apply_arp_hint(&mut self, arp_file_set: bool, is_macos: bool) {
+        if arp_hint_needed(&self.rows, arp_file_set, is_macos) {
+            self.status_message =
+                merge_status(&self.status_message, &i18n::tr("gui_status_arp_hint"));
+            self.status_severity = self.status_severity.max(StatusSeverity::Warning);
+        }
+    }
     /// Aggiorna lo stato con un evento dello scanner.
     pub fn apply_event(&mut self, ev: ScanEvent) {
         match ev {
@@ -562,6 +576,22 @@ fn merge_status(existing: &str, summary: &str) -> String {
     } else {
         format!("{existing} | {summary}")
     }
+}
+
+/// T9.9-C1: true when the "no MAC found" hint should be shown: macOS,
+/// no ARP file configured, at least one alive host, and no alive host
+/// has a non-empty "mac" text value. Pure function, no side effects.
+fn arp_hint_needed(rows: &[HostResult], arp_file_set: bool, is_macos: bool) -> bool {
+    if !is_macos || arp_file_set {
+        return false;
+    }
+    let alive: Vec<&HostResult> = rows.iter().filter(|r| r.is_alive()).collect();
+    if alive.is_empty() {
+        return false;
+    }
+    !alive
+        .iter()
+        .any(|r| text_of(r, "mac").is_some_and(|t| !t.is_empty()))
 }
 
 /// Porte aperte riportate dal fetcher "ports" (vuoto se assente).
@@ -1995,5 +2025,119 @@ mod tests {
             "msg: {err}"
         );
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// T9.9-C1: no rows -> no hint.
+    #[test]
+    fn arp_hint_needed_false_when_no_rows() {
+        assert!(!arp_hint_needed(&[], false, true));
+    }
+
+    /// T9.9-C1: only dead hosts -> no hint.
+    #[test]
+    fn arp_hint_needed_false_when_only_dead_hosts() {
+        let rows = vec![
+            host("10.0.0.1", None, None, vec![]),
+            host("10.0.0.2", None, None, vec![]),
+        ];
+        assert!(!arp_hint_needed(&rows, false, true));
+    }
+
+    /// T9.9-C1: an alive host without MAC on macOS with no ARP file ->
+    /// hint needed.
+    #[test]
+    fn arp_hint_needed_true_for_alive_host_without_mac_on_macos() {
+        let rows = vec![host_con_testi("10.0.0.1", None, None, None)];
+        assert!(arp_hint_needed(&rows, false, true));
+    }
+
+    /// T9.9-C1: same case but not macOS -> no hint.
+    #[test]
+    fn arp_hint_needed_false_when_not_macos() {
+        let rows = vec![host_con_testi("10.0.0.1", None, None, None)];
+        assert!(!arp_hint_needed(&rows, false, false));
+    }
+
+    /// T9.9-C1: same case but an ARP file is set -> no hint.
+    #[test]
+    fn arp_hint_needed_false_when_arp_file_set() {
+        let rows = vec![host_con_testi("10.0.0.1", None, None, None)];
+        assert!(!arp_hint_needed(&rows, true, true));
+    }
+
+    /// T9.9-C1: one alive host with a MAC is enough -> no hint, even
+    /// with another alive host without one.
+    #[test]
+    fn arp_hint_needed_false_when_any_alive_host_has_mac() {
+        let rows = vec![
+            host_con_testi("10.0.0.1", Some("aa:bb:cc:dd:ee:01"), None, None),
+            host_con_testi("10.0.0.2", None, None, None),
+        ];
+        assert!(!arp_hint_needed(&rows, false, true));
+    }
+
+    /// T9.9-C1: an empty "mac" text does not count as a MAC found.
+    #[test]
+    fn arp_hint_needed_true_when_mac_text_is_empty() {
+        let rows = vec![host_con_testi("10.0.0.1", Some(""), None, None)];
+        assert!(arp_hint_needed(&rows, false, true));
+    }
+
+    /// T9.9-C1: when the hint is needed, the status message contains the
+    /// translated `gui_status_arp_hint` text and the severity is at
+    /// least Warning.
+    #[test]
+    fn apply_arp_hint_sets_message_and_severity_when_needed() {
+        i18n::with_language("en", || {
+            let hint = i18n::tr("gui_status_arp_hint");
+            let mut s = state_with(vec![host_con_testi("10.0.0.1", None, None, None)]);
+            s.apply_arp_hint(false, true);
+            assert!(
+                s.status_message.contains(&hint),
+                "status: {}",
+                s.status_message
+            );
+            assert!(s.status_severity >= StatusSeverity::Warning);
+        });
+    }
+
+    /// T9.9-C1: an existing message is merged with the hint using " | ".
+    #[test]
+    fn apply_arp_hint_merges_with_existing_message() {
+        i18n::with_language("en", || {
+            let hint = i18n::tr("gui_status_arp_hint");
+            let mut s = state_with(vec![host_con_testi("10.0.0.1", None, None, None)]);
+            s.set_status(StatusSeverity::Info, "existing".to_string());
+            s.apply_arp_hint(false, true);
+            assert_eq!(s.status_message, format!("existing | {hint}"));
+            assert!(s.status_severity >= StatusSeverity::Warning);
+        });
+    }
+
+    /// T9.9-C1: when the hint is not needed, message and severity are
+    /// left unchanged.
+    #[test]
+    fn apply_arp_hint_noop_when_not_needed() {
+        let mut s = state_with(vec![host_con_testi(
+            "10.0.0.1",
+            Some("aa:bb:cc:dd:ee:01"),
+            None,
+            None,
+        )]);
+        s.set_status(StatusSeverity::Info, "attenzione".to_string());
+        s.apply_arp_hint(false, true);
+        assert_eq!(s.status_message, "attenzione");
+        assert_eq!(s.status_severity, StatusSeverity::Info);
+    }
+
+    /// T9.9-C1: `apply_arp_hint` does not change `phase` or `rows`.
+    #[test]
+    fn apply_arp_hint_does_not_change_phase_or_rows() {
+        let mut s = state_with(vec![host_con_testi("10.0.0.1", None, None, None)]);
+        let phase_before = s.phase;
+        let rows_before = s.rows.len();
+        s.apply_arp_hint(false, true);
+        assert_eq!(s.phase, phase_before);
+        assert_eq!(s.rows.len(), rows_before);
     }
 }
