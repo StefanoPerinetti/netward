@@ -484,12 +484,12 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
              accento #087868 (testo sull'accento #FFFFFF), vivo #0B7A5A, avviso #B45309,
              stop #C62828, sfumatura barra 90deg #087868 > #22C3A8
       Le bozze sono nella canvas "Netward GUI: look options"
-- [ ] T9.2a Preferenze con due schede (selettore in alto, sempre visibile): "Applicazione"
+- [x] T9.2a Preferenze con due schede (selettore in alto, sempre visibile): "Applicazione"
       (lingua; in seguito tema e altre preferenze dell'app) e "Scansione" (timeout, thread,
       porte, rilevamento, tentativi extra, tabella ARP). Applica/Annulla valgono per entrambe;
       la scheda scelta si ricorda solo durante la sessione. Il campo "Porte di rilevamento"
       non deve essere troncato
-- [ ] T9.2b Modulo `theme` nella GUI: colori, raggi, ombre, spaziature (`Style`/`Visuals`),
+- [x] T9.2b Modulo `theme` nella GUI: colori, raggi, ombre, spaziature (`Style`/`Visuals`),
       font incorporati (`assets/fonts/`, gia nel repository: Inter Regular/SemiBold e
       JetBrains Mono Regular, sottoinsieme OFL; licenze in `licenses/`), applicati a ogni
       avvio; tema Automatico/Scuro/Chiaro (campo `theme` nelle impostazioni, selettore nella
@@ -514,7 +514,7 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       tabella dentro una scheda con bordo e angoli arrotondati; linee verticali tra le
       colonne molto piu leggere; l'etichetta italiana della colonna "Ip" diventa "IP"
       (l'identificatore stabile `name()` NON cambia)
-- [ ] T9.5 Finestre Preferenze ed Esporta con lo stesso stile: campi numerici tutti della
+- [x] T9.5 Finestre Preferenze ed Esporta (fatto in passi A, B, B2, C) con lo stesso stile: campi numerici tutti della
       stessa larghezza, titolo di sezione vero per "Rilevamento degli host", Applica come
       pulsante principale e Annulla secondario, campo "Porte di rilevamento" abbastanza
       largo da non tagliare i valori predefiniti (finestra circa 520 pt), finestra non
@@ -522,7 +522,12 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
 - [ ] T9.10 (opzionale, a rischio) Barra del titolo integrata su macOS (contenuto a tutta
       finestra e titolo trasparente) con lo spazio per i tre pulsanti del sistema; Windows
       e Linux restano con la barra nativa. Da fare solo se il resto e a posto
-- [ ] T9.6 Memorizzare dimensione e stato massimizzato della finestra nel file delle
+- [ ] T9.5-D (da decidere con l'utente) Finestre Preferenze ed Esporta modali: oggi sono
+      `egui::Window` mobili e la finestra principale resta utilizzabile sotto. Proposta:
+      `egui::Modal` (sfondo oscurato, Esc chiude), titolo come intestazione interna con
+      linea sotto, nessuna chiusura con clic fuori dalle Preferenze (per non perdere la
+      bozza), Applica/Annulla come oggi; nessuna posizione da ricordare (sempre al centro)
+- [x] T9.6 Memorizzare dimensione e stato massimizzato della finestra nel file delle
       impostazioni e ripristinarli all'avvio; verificare che la dimensione entri nello
       schermo (altrimenti ridurla), con una dimensione minima; senza nuove dipendenze (non
       usare la funzione `persistence` di eframe). La POSIZIONE non si salva: egui non espone
