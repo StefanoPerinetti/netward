@@ -119,7 +119,11 @@ impl Default for Settings {
 
 /// Default window size (T9.6): the one used before this feature existed.
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1000.0;
-pub const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
+/// Default window height (T9.9-B3): 700 pt so the Preferences "Scan" tab
+/// fits without a scrollbar at the default window size: 433
+/// (`PREFS_CONTENT_HEIGHT`) + 224 (`PREFS_FIXED_HEIGHT`) + 24
+/// (`PREFS_WINDOW_MARGIN`) = 681 <= 700.
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 700.0;
 /// Minimum window size (T9.6): a window smaller than this is no longer
 /// usable.
 pub const MIN_WINDOW_WIDTH: f32 = 640.0;
@@ -139,7 +143,7 @@ fn valid_dimension(value: Option<f32>) -> Option<f32> {
 
 /// Initial window size to use at startup (T9.6). Invalid saved values
 /// (NaN, infinite, <= 0) are discarded in favor of the default
-/// (1000x640); valid values are clamped to [MIN, MAX] per side.
+/// (1000x700); valid values are clamped to [MIN, MAX] per side.
 /// Pure function: no file, no egui.
 pub fn initial_window_size(width: Option<f32>, height: Option<f32>) -> (f32, f32) {
     let w = valid_dimension(width).unwrap_or(DEFAULT_WINDOW_WIDTH);
@@ -1064,17 +1068,23 @@ mod tests {
     /// [MIN, MAX]. Each axis is sanitized independently.
     #[test]
     fn initial_window_size_sanitizes_saved_values() {
-        // No saved values: default 1000x640.
-        assert_eq!(initial_window_size(None, None), (1000.0, 640.0));
+        // No saved values: the defaults are used.
+        assert_eq!(
+            initial_window_size(None, None),
+            (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
+        );
         // NaN, infinite, zero and negative: discarded, default used.
         assert_eq!(
             initial_window_size(Some(f32::NAN), Some(f32::INFINITY)),
-            (1000.0, 640.0)
+            (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
         );
-        assert_eq!(initial_window_size(Some(0.0), Some(-5.0)), (1000.0, 640.0));
+        assert_eq!(
+            initial_window_size(Some(0.0), Some(-5.0)),
+            (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
+        );
         assert_eq!(
             initial_window_size(Some(f32::NEG_INFINITY), Some(0.0)),
-            (1000.0, 640.0)
+            (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
         );
         // Too small: clamped up to MIN (640x400).
         assert_eq!(initial_window_size(Some(10.0), Some(20.0)), (640.0, 400.0));
@@ -1091,7 +1101,7 @@ mod tests {
         // Each axis is sanitized independently.
         assert_eq!(
             initial_window_size(Some(f32::NAN), Some(800.0)),
-            (1000.0, 800.0)
+            (DEFAULT_WINDOW_WIDTH, 800.0)
         );
     }
 

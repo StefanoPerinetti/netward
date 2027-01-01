@@ -2391,6 +2391,24 @@ mod tests {
         assert_eq!(prefs_content_height(300.0), PREFS_MIN_CONTENT_HEIGHT);
     }
 
+    /// T9.9-B3: the default window height must be at least the natural
+    /// height of the Preferences "Scan" tab (content, fixed modal chrome
+    /// and border margin), so the tab fits without a scrollbar at the
+    /// default window size. If the Scan tab grows, raise
+    /// `DEFAULT_WINDOW_HEIGHT` in settings.rs accordingly.
+    #[test]
+    fn default_window_height_fits_prefs_scan_tab() {
+        let needed = PREFS_CONTENT_HEIGHT + PREFS_FIXED_HEIGHT + PREFS_WINDOW_MARGIN;
+        assert!(
+            settings::DEFAULT_WINDOW_HEIGHT >= needed,
+            "DEFAULT_WINDOW_HEIGHT ({}) is below the natural height of the \
+             Preferences Scan tab ({needed} = PREFS_CONTENT_HEIGHT + \
+             PREFS_FIXED_HEIGHT + PREFS_WINDOW_MARGIN): raise the default \
+             window height if the Scan tab grows",
+            settings::DEFAULT_WINDOW_HEIGHT
+        );
+    }
+
     /// T9.9-B2: unique temp path for the ARP file draft validation tests
     /// (pid plus a counter, like the other tests in this crate).
     fn unique_arp_draft_path(tag: &str) -> PathBuf {
