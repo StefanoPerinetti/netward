@@ -1539,12 +1539,14 @@ impl App {
                         // T9.5-B: palette read before the grid closures
                         // borrow `ui` (as in `show_table`).
                         let palette = theme::palette(ui.visuals().dark_mode);
-                        // T9.5-B: basic scan fields. The numeric fields all
+                        // T9.5-B2: basic scan fields. The numeric fields all
                         // share the same size (120x28); the text field is
-                        // 300 pt wide so the value is not cut off.
+                        // 400 pt wide so the default value is not cut off.
+                        // Both grids use min_col_width 210 so their control
+                        // columns start at the same x (grid B below).
                         egui::Grid::new("prefs_scan_grid")
                             .num_columns(2)
-                            .min_col_width(250.0)
+                            .min_col_width(210.0)
                             .spacing([12.0, 10.0])
                             .show(ui, |ui| {
                                 ui.label(i18n::tr("gui_prefs_timeout"));
@@ -1563,12 +1565,13 @@ impl App {
                                 ui.end_row();
                                 ui.label(i18n::tr("gui_prefs_ports"));
                                 // T9.2a: wide enough and not truncated
-                                // (the English label is longer). T9.5-B:
-                                // 300 pt wide, min height 28.
+                                // (the English label is longer). T9.5-B2:
+                                // 400 pt wide so the default port list
+                                // (about 380 pt) is not cut off.
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.prefs_draft.ports_text)
-                                        .desired_width(300.0)
-                                        .min_size(egui::vec2(300.0, 28.0)),
+                                        .desired_width(400.0)
+                                        .min_size(egui::vec2(400.0, 28.0)),
                                 );
                                 ui.end_row();
                             });
@@ -1589,29 +1592,33 @@ impl App {
                             .color(palette.muted),
                         );
                         ui.separator();
-                        // T9.5-B: host detection fields (T6.7c): TCP probes,
-                        // probe ports, extra retries and the ARP table. Same
-                        // two-column grid and column widths as above.
+                        // T9.5-B2: the TCP probe checkbox sits outside the
+                        // grids (its own full-width row), so the first column
+                        // of both grids holds only short labels and the two
+                        // control columns start at the same x.
+                        ui.add_space(6.0);
+                        ui.checkbox(
+                            &mut self.prefs_draft.tcp_probe,
+                            i18n::tr("gui_prefs_tcp_probe"),
+                        )
+                        .on_hover_text(i18n::tr("gui_prefs_tcp_probe_hint"));
+                        ui.add_space(6.0);
+                        // T9.5-B: host detection fields (T6.7c): probe ports,
+                        // extra retries and the retry timeout. Same two-column
+                        // grid and column widths as grid A above.
                         egui::Grid::new("prefs_scan_grid_detection")
                             .num_columns(2)
-                            .min_col_width(250.0)
+                            .min_col_width(210.0)
                             .spacing([12.0, 10.0])
                             .show(ui, |ui| {
-                                // Checkboxes on their own row (full width).
-                                ui.checkbox(
-                                    &mut self.prefs_draft.tcp_probe,
-                                    i18n::tr("gui_prefs_tcp_probe"),
-                                )
-                                .on_hover_text(i18n::tr("gui_prefs_tcp_probe_hint"));
-                                ui.end_row();
                                 ui.label(i18n::tr("gui_prefs_probe_ports"));
                                 ui.add_enabled(
                                     self.prefs_draft.tcp_probe,
                                     egui::TextEdit::singleline(
                                         &mut self.prefs_draft.probe_ports_text,
                                     )
-                                    .desired_width(300.0)
-                                    .min_size(egui::vec2(300.0, 28.0)),
+                                    .desired_width(400.0)
+                                    .min_size(egui::vec2(400.0, 28.0)),
                                 )
                                 .on_hover_text(i18n::tr("gui_prefs_probe_ports_hint"));
                                 ui.end_row();
@@ -1631,13 +1638,15 @@ impl App {
                                 )
                                 .on_hover_text(i18n::tr("gui_prefs_retry_timeout_hint"));
                                 ui.end_row();
-                                ui.checkbox(
-                                    &mut self.prefs_draft.arp_detect,
-                                    i18n::tr("gui_prefs_arp_detect"),
-                                )
-                                .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
-                                ui.end_row();
                             });
+                        // T9.5-B2: the ARP checkbox sits outside the grids
+                        // (its own full-width row), like the TCP probe above.
+                        ui.add_space(6.0);
+                        ui.checkbox(
+                            &mut self.prefs_draft.arp_detect,
+                            i18n::tr("gui_prefs_arp_detect"),
+                        )
+                        .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
                     }
                 }
                 // Error and Apply/Cancel below the tabs: they apply to
