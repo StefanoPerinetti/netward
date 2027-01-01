@@ -374,6 +374,12 @@ impl AppState {
             .collect();
         if let Some((col, dir)) = self.sort {
             idx.sort_by(|&i, &j| compare_rows(&self.rows[i], &self.rows[j], col, dir));
+        } else {
+            // T9.8: default order when the user picked no sort column:
+            // alive hosts first, then dead ones; inside each group,
+            // ascending IP (numeric octets). `sort` stays None, so the
+            // header shows no arrow.
+            idx.sort_by(|&i, &j| default_order(&self.rows[i], &self.rows[j]));
         }
         self.view = idx;
         self.dirty = false;
@@ -577,6 +583,15 @@ fn compare_rows(a: &HostResult, b: &HostResult, col: Column, dir: SortDir) -> Or
     }
 }
 
+/// Default row order when no sort column is chosen (T9.8): alive hosts
+/// first, then dead ones; inside each group, ascending IP (numeric
+/// octets, via `cmp_ip`). Pure function, no side effects.
+fn default_order(a: &HostResult, b: &HostResult) -> Ordering {
+    b.is_alive()
+        .cmp(&a.is_alive())
+        .then_with(|| cmp_ip(&a.ip, &b.ip))
+}
+
 /// Compone la stringa di target dai due campi: "a" + "b" -> "a-b"; solo "a" -> "a"
 /// (cosi accetta anche CIDR e liste scritti nel primo campo).
 pub fn build_target_string(start: &str, end: &str) -> String {
@@ -754,6 +769,9 @@ mod tests {
             host("10.0.0.2", None, None, vec![]),
             host("10.0.0.3", Some(5), None, vec![]),
         ]);
+        // T9.8: the default order puts alive hosts first, so this filter
+        // test uses an explicit IP sort to keep the arrival order.
+        s.toggle_sort(Column::Ip);
         s.set_only_alive(true);
         assert_eq!(s.view().to_vec(), vec![0, 2]);
         s.set_only_alive(false);
@@ -831,6 +849,58 @@ mod tests {
             host("10.0.0.2", Some(1), None, vec![]),
         ]);
         s.toggle_sort(Column::Status);
+        assert_eq!(s.view().to_vec(), vec![1, 0]);
+    }
+
+    /// T9.8: with no sort column, alive hosts come first (ascending IP),
+    /// then dead ones (ascending IP), regardless of arrival order.
+    #[test]
+    fn default_order_puts_alive_hosts_first_then_ip_ascending() {
+        let mut s = state_with(vec![
+            host("10.0.0.10", Some(1), None, vec![]), // alive, high IP
+            host("10.0.0.2", None, None, vec![]),     // dead
+            host("10.0.0.20", Some(2), None, vec![]), // alive
+            host("10.0.0.1", None, None, vec![]),     // dead, low IP
+        ]);
+        // Alive: 10.0.0.10 (idx 0) then 10.0.0.20 (idx 2);
+        // dead: 10.0.0.1 (idx 3) then 10.0.0.2 (idx 1).
+        assert_eq!(s.view().to_vec(), vec![0, 2, 3, 1]);
+    }
+
+    /// T9.8: the default order does not set the `sort` field, so the
+    /// header shows no arrow.
+    #[test]
+    fn default_order_does_not_set_sort_field() {
+        let mut s = state_with(vec![
+            host("10.0.0.2", None, None, vec![]),
+            host("10.0.0.1", Some(1), None, vec![]),
+        ]);
+        let _ = s.view();
+        assert_eq!(s.sort, None);
+    }
+
+    /// T9.8: an explicit sort overrides the default order: with
+    /// Column::Ip the rows follow the IP alone, alive and dead mixed.
+    #[test]
+    fn explicit_sort_overrides_default_order() {
+        let mut s = state_with(vec![
+            host("10.0.0.10", Some(1), None, vec![]),
+            host("10.0.0.2", None, None, vec![]),
+        ]);
+        s.toggle_sort(Column::Ip);
+        // Pure IP order: 10.0.0.2 (idx 1) before 10.0.0.10 (idx 0).
+        assert_eq!(s.view().to_vec(), vec![1, 0]);
+    }
+
+    /// T9.8: the view updates as hosts arrive: a late alive host with a
+    /// high IP jumps ahead of an earlier dead host with a low IP.
+    #[test]
+    fn default_order_updates_as_hosts_arrive() {
+        let mut s = AppState::new();
+        s.apply_event(ScanEvent::HostDone(host("10.0.0.1", None, None, vec![])));
+        assert_eq!(s.view().to_vec(), vec![0]);
+        s.apply_event(ScanEvent::HostDone(host("10.0.0.9", Some(1), None, vec![])));
+        // The alive host (idx 1) comes first even though it arrived later.
         assert_eq!(s.view().to_vec(), vec![1, 0]);
     }
 

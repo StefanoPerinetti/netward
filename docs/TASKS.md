@@ -529,7 +529,7 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       dove sono i monitor, quindi non si puo sapere se una posizione salvata e ancora
       visibile (schermo scollegato); la sceglie il sistema operativo
 - [ ] T9.7 Larghezze delle colonne ricordate tra le sessioni (vedi T6.4)
-- [ ] T9.8 Ordinamento predefinito con gli host vivi in cima; filtro "solo vivi" ben visibile
+- [x] T9.8 Ordinamento predefinito con gli host vivi in cima; filtro "solo vivi" ben visibile
 - [ ] T9.9 macOS 27: se MAC e Vendor sono vuoti per tutti gli host vivi, avviso con il comando
       `arp -an | netward ... --arp-file -` (la GUI non legge stdin: valutare un campo
       "Tabella ARP da file" nelle Preferenze)
