@@ -6,6 +6,7 @@ use netward_core::{
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanPhase {
@@ -132,6 +133,8 @@ pub struct Preferences {
     pub retry_timeout_ms: u64,
     /// Se true, la tabella ARP viene usata per riconoscere gli host presenti.
     pub arp_detect: bool,
+    /// Path of an ARP table file; empty = use the system table (T9.9-A).
+    pub arp_file_text: String,
 }
 
 /// Limiti numerici delle preferenze (T7.7): validazione e messaggi
@@ -175,6 +178,15 @@ impl Preferences {
         let ports =
             ports_spec::parse_ports(&self.ports_text).map_err(|e| i18n::describe_port_error(&e))?;
         let probe_ports = self.probe_ports_for()?;
+        // T9.9-A: a non-empty ARP file text becomes `ScanConfig::arp_file`;
+        // an empty (or spaces-only) text leaves it as None (system table).
+        // The file is NOT checked for existence here.
+        let arp_file = self.arp_file_text.trim();
+        let arp_file = if arp_file.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(arp_file))
+        };
         Ok(ScanConfig {
             max_concurrency: self.threads,
             timeout_ms: self.timeout_ms,
@@ -184,6 +196,7 @@ impl Preferences {
             retries: self.retries,
             retry_timeout_ms: self.retry_timeout_ms,
             arp_detect: self.arp_detect,
+            arp_file,
             ..ScanConfig::default()
         })
     }
@@ -261,6 +274,8 @@ impl Default for Preferences {
             retries: d.retries,
             retry_timeout_ms: d.retry_timeout_ms,
             arp_detect: d.arp_detect,
+            // T9.9-A: empty by default (use the system ARP table).
+            arp_file_text: String::new(),
         }
     }
 }
@@ -1022,6 +1037,7 @@ mod tests {
             retries: 0,
             retry_timeout_ms: 500,
             arp_detect: false,
+            arp_file_text: String::new(),
         };
         let cfg = p.to_config().expect("valido");
         assert_eq!(cfg.ports, vec![80, 443]);
@@ -1044,6 +1060,46 @@ mod tests {
         let cfg = p.to_config().expect("valido");
         assert!(cfg.tcp_probe);
         assert_eq!(cfg.probe_ports, vec![80, 443]);
+    }
+
+    /// T9.9-A: default preferences have an empty ARP file text and
+    /// `to_config` leaves `arp_file` as None (system table).
+    #[test]
+    fn default_arp_file_text_is_empty_and_to_config_has_no_arp_file() {
+        let p = Preferences::default();
+        assert_eq!(p.arp_file_text, "");
+        let cfg = p.to_config().expect("valido");
+        assert_eq!(cfg.arp_file, None);
+    }
+
+    /// T9.9-A: a non-empty ARP file text becomes `ScanConfig::arp_file`
+    /// (the file is not checked for existence).
+    #[test]
+    fn to_config_arp_file_text_becomes_arp_file() {
+        let p = Preferences {
+            arp_file_text: "/tmp/arp.txt".to_string(),
+            ..Preferences::default()
+        };
+        let cfg = p.to_config().expect("valido");
+        assert_eq!(cfg.arp_file, Some(PathBuf::from("/tmp/arp.txt")));
+    }
+
+    /// T9.9-A: surrounding spaces are trimmed from the ARP file text;
+    /// a spaces-only text means no file (system table).
+    #[test]
+    fn to_config_arp_file_text_is_trimmed_and_spaces_only_is_none() {
+        let p = Preferences {
+            arp_file_text: "  /tmp/arp.txt  ".to_string(),
+            ..Preferences::default()
+        };
+        let cfg = p.to_config().expect("valido");
+        assert_eq!(cfg.arp_file, Some(PathBuf::from("/tmp/arp.txt")));
+        let p = Preferences {
+            arp_file_text: "   ".to_string(),
+            ..Preferences::default()
+        };
+        let cfg = p.to_config().expect("valido");
+        assert_eq!(cfg.arp_file, None);
     }
 
     /// Errori sui campi di rilevamento: il messaggio italiano e fissato

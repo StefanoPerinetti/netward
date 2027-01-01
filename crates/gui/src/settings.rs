@@ -54,6 +54,11 @@ pub struct Settings {
     pub window_width: Option<f32>,
     pub window_height: Option<f32>,
     pub window_maximized: bool,
+    /// Path of an ARP table file (T9.9-A): empty = use the system table.
+    /// Old files without this field load with an empty string (struct-level
+    /// `#[serde(default)]`). Placed before `column_widths`: the TOML
+    /// serializer requires values before tables.
+    pub arp_file: String,
     /// Column widths in points (T9.7-A): key = stable column name
     /// (`Column::name()`), value = width in points. Old files without
     /// this field load with an empty map (struct-level `#[serde(default)]`).
@@ -104,6 +109,8 @@ impl Default for Settings {
             window_width: None,
             window_height: None,
             window_maximized: false,
+            // ARP file (T9.9-A): empty = use the system ARP table.
+            arp_file: String::new(),
             // Column widths (T9.7-A): empty until the user resizes columns.
             column_widths: BTreeMap::new(),
         }
@@ -345,6 +352,7 @@ impl Settings {
             retries: self.retries,
             retry_timeout_ms: self.retry_timeout_ms,
             arp_detect: self.arp_detect,
+            arp_file_text: self.arp_file.clone(),
         };
         match p.to_config() {
             Ok(_) => (p, None),
@@ -416,6 +424,7 @@ impl Settings {
             retries: prefs.retries,
             retry_timeout_ms: prefs.retry_timeout_ms,
             arp_detect: prefs.arp_detect,
+            arp_file: prefs.arp_file_text.clone(),
             language: default_language(),
             theme: default_theme(),
             // Window state (T9.6): defaults, overwritten by `save_settings`.
@@ -843,6 +852,7 @@ mod tests {
             retries: 1,
             retry_timeout_ms: 1200,
             arp_detect: false,
+            arp_file_text: "/tmp/arp.txt".to_string(),
         };
         let cols = [Column::Ip, Column::Status, Column::Ports];
         let s = Settings::from_app(&prefs, "10.1.1.1", "10.1.1.9", false, &cols);
@@ -857,6 +867,8 @@ mod tests {
         assert_eq!(s.retries, 1);
         assert_eq!(s.retry_timeout_ms, 1200);
         assert!(!s.arp_detect);
+        // T9.9-A: the ARP file text is copied into the settings field.
+        assert_eq!(s.arp_file, "/tmp/arp.txt");
         assert_eq!(
             s.visible_columns,
             vec!["Ip".to_string(), "Stato".to_string(), "Porte".to_string()]
@@ -1181,5 +1193,59 @@ mod tests {
         let out = sanitize_column_widths(&edge);
         assert_eq!(out.get("max"), Some(&2000.0));
         assert_eq!(out.get("over"), None);
+    }
+
+    /// T9.9-A: the `arp_file` field survives a save/load round-trip.
+    #[test]
+    fn round_trip_con_arp_file() {
+        let dir =
+            std::env::temp_dir().join(format!("netward_settings_arp_rt_{}", std::process::id()));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let s = Settings {
+            arp_file: "/tmp/arp.txt".to_string(),
+            ..Settings::default()
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.arp_file, "/tmp/arp.txt");
+        assert!(msg.is_none());
+        cleanup(&dir);
+    }
+
+    /// T9.9-A: old file without the `arp_file` field loads with an empty
+    /// string and no error.
+    #[test]
+    fn old_file_without_arp_file_loads_empty_string() {
+        let dir = std::env::temp_dir().join(format!(
+            "netward_settings_arp_vecchio_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // File as before T9.9-A: no arp_file field.
+        std::fs::write(&path, "timeout_ms = 500\nthreads = 50\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert_eq!(s.arp_file, "");
+        cleanup(&dir);
+    }
+
+    /// T9.9-A: `arp_file` is copied into `arp_file_text` when Settings
+    /// becomes Preferences, and back in `from_app`.
+    #[test]
+    fn arp_file_round_trip_between_settings_and_preferences() {
+        let s = Settings {
+            arp_file: "/tmp/arp.txt".to_string(),
+            ..Settings::default()
+        };
+        let (p, msg) = s.preferences();
+        assert!(msg.is_none());
+        assert_eq!(p.arp_file_text, "/tmp/arp.txt");
+        let cols = s.columns();
+        let s2 = Settings::from_app(&p, "10.0.0.1", "10.0.0.254", s.only_alive, &cols);
+        assert_eq!(s2.arp_file, "/tmp/arp.txt");
     }
 }
