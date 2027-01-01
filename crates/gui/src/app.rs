@@ -54,30 +54,64 @@ fn last_column_min_width(col: Column) -> f32 {
     }
 }
 
-/// Definizione della colonna: l'ultima colonna visibile usa `remainder()`
-/// per assorbire tutto lo spazio residuo, con un minimo che dipende dalla
-/// colonna (`last_column_min_width`); tutte le altre hanno una larghezza
-/// iniziale fissa (in particolare Porte, quando non e l'ultima, 120 con
-/// minimo 60). `is_last` viene calcolato in `show_table` da
-/// `state.visible_columns` (dettaglio di disegno). Le larghezze restano in
-/// memoria per la sessione (il salvataggio su file e in Fase 4); la
-/// persistenza tra le combinazioni di colonne passa dall'id della tabella.
-fn column_def(col: Column, is_last: bool) -> TableColumn {
+/// Minimum width of a column when it is not the last one (T9.7-B): the
+/// same `at_least` values `column_def` used before saved widths were
+/// introduced. Pure function, tested.
+fn column_min_width(col: Column) -> f32 {
+    match col {
+        Column::Ip => 60.0,
+        Column::Status => 80.0,
+        Column::Rtt => 50.0,
+        Column::Hostname => 80.0,
+        Column::Ports => 60.0,
+        Column::Mac => 80.0,
+        Column::Vendor => 80.0,
+        Column::Banner => 80.0,
+    }
+}
+
+/// Maximum saved column width accepted as an initial width (T9.7-B): a
+/// saved width above this is absurd (hand-edited settings file) and the
+/// default initial width is used instead.
+const MAX_SAVED_COLUMN_WIDTH: f32 = 2000.0;
+
+/// Initial width of a column when it is not the last one (T9.7-B): the
+/// saved width when it is a finite value between the column minimum
+/// (`column_min_width`) and `MAX_SAVED_COLUMN_WIDTH`, otherwise the
+/// fixed default width used before saved widths existed. Pure function,
+/// tested.
+fn initial_column_width(col: Column, saved_width: Option<f32>) -> f32 {
+    let default = match col {
+        Column::Ip => 130.0,
+        Column::Status => 96.0,
+        Column::Rtt => 80.0,
+        Column::Hostname => 220.0,
+        Column::Ports => 120.0,
+        Column::Mac => 140.0,
+        Column::Vendor => 180.0,
+        // Banner is the last column in canonical order: when visible it
+        // is always last, so this branch is only defensive.
+        Column::Banner => 180.0,
+    };
+    match saved_width {
+        Some(w) if w.is_finite() && w >= column_min_width(col) && w <= MAX_SAVED_COLUMN_WIDTH => w,
+        _ => default,
+    }
+}
+
+/// Column definition: the last visible column uses `remainder()` to
+/// absorb all the leftover space, with a minimum that depends on the
+/// column (`last_column_min_width`); `saved_width` is ignored for it.
+/// All the other columns have an initial width: the saved one when it is
+/// valid (see `initial_column_width`), otherwise the fixed default.
+/// `is_last` is computed in `show_table` from `state.visible_columns`
+/// (a drawing detail). Widths stay in memory for the session; persistence
+/// across column combinations goes through the table id.
+fn column_def(col: Column, is_last: bool, saved_width: Option<f32>) -> TableColumn {
     if is_last {
         TableColumn::remainder().at_least(last_column_min_width(col))
     } else {
-        match col {
-            Column::Ip => TableColumn::initial(130.0).at_least(60.0),
-            Column::Status => TableColumn::initial(96.0).at_least(80.0),
-            Column::Rtt => TableColumn::initial(80.0).at_least(50.0),
-            Column::Hostname => TableColumn::initial(220.0).at_least(80.0),
-            Column::Ports => TableColumn::initial(120.0).at_least(60.0),
-            Column::Mac => TableColumn::initial(140.0).at_least(80.0),
-            Column::Vendor => TableColumn::initial(180.0).at_least(80.0),
-            // Banner e l'ultima colonna in ordine canonico: quando e visibile
-            // e sempre ultima, quindi questo ramo e solo difensivo.
-            Column::Banner => TableColumn::initial(180.0).at_least(80.0),
-        }
+        TableColumn::initial(initial_column_width(col, saved_width)).at_least(column_min_width(col))
     }
 }
 
@@ -1168,7 +1202,7 @@ impl App {
                         // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
                         let last_col = columns.last().copied();
                         for &col in &columns {
-                            table = table.column(column_def(col, last_col == Some(col)));
+                            table = table.column(column_def(col, last_col == Some(col), None));
                         }
                         table
                             .header(36.0, |mut header| {
@@ -2220,48 +2254,132 @@ mod tests {
         // L'ultima colonna visibile usa remainder con un minimo dipendente
         // dalla colonna (vedi last_column_min_width).
         assert_eq!(
-            column_def(Column::Vendor, true),
+            column_def(Column::Vendor, true, None),
             TableColumn::remainder().at_least(160.0)
         );
         assert_eq!(
-            column_def(Column::Banner, true),
+            column_def(Column::Banner, true, None),
             TableColumn::remainder().at_least(320.0)
         );
         assert_eq!(
-            column_def(Column::Ports, true),
+            column_def(Column::Ports, true, None),
             TableColumn::remainder().at_least(120.0)
         );
         // Ip, Stato, RTT e MAC come ultima colonna: minimo 80.
         let remainder_80 = TableColumn::remainder().at_least(80.0);
-        assert_eq!(column_def(Column::Ip, true), remainder_80);
-        assert_eq!(column_def(Column::Status, true), remainder_80);
-        assert_eq!(column_def(Column::Rtt, true), remainder_80);
-        assert_eq!(column_def(Column::Mac, true), remainder_80);
+        assert_eq!(column_def(Column::Ip, true, None), remainder_80);
+        assert_eq!(column_def(Column::Status, true, None), remainder_80);
+        assert_eq!(column_def(Column::Rtt, true, None), remainder_80);
+        assert_eq!(column_def(Column::Mac, true, None), remainder_80);
         // Porte, quando non e l'ultima, ha larghezza fissa 120 (minimo 60).
         assert_eq!(
-            column_def(Column::Ports, false),
+            column_def(Column::Ports, false, None),
             TableColumn::initial(120.0).at_least(60.0)
         );
         // Le altre colonne mantengono la larghezza iniziale fissa.
         assert_eq!(
-            column_def(Column::Ip, false),
+            column_def(Column::Ip, false, None),
             TableColumn::initial(130.0).at_least(60.0)
         );
         // Status, when not last: the pill (T9.4b-C) needs more room, so
         // initial width 96 with a minimum of 80.
         assert_eq!(
-            column_def(Column::Status, false),
+            column_def(Column::Status, false, None),
             TableColumn::initial(96.0).at_least(80.0)
         );
         assert_eq!(
-            column_def(Column::Hostname, false),
+            column_def(Column::Hostname, false, None),
             TableColumn::initial(220.0).at_least(80.0)
         );
         // Banner non ultima e un ramo difensivo (Banner e sempre ultima
         // quando visibile): resta una larghezza fissa.
         assert_eq!(
-            column_def(Column::Banner, false),
+            column_def(Column::Banner, false, None),
             TableColumn::initial(180.0).at_least(80.0)
+        );
+    }
+
+    /// T9.7-B: `column_min_width` returns the same `at_least` values
+    /// `column_def` used before saved widths were introduced.
+    #[test]
+    fn column_min_width_per_column() {
+        assert_eq!(column_min_width(Column::Ip), 60.0);
+        assert_eq!(column_min_width(Column::Status), 80.0);
+        assert_eq!(column_min_width(Column::Rtt), 50.0);
+        assert_eq!(column_min_width(Column::Hostname), 80.0);
+        assert_eq!(column_min_width(Column::Ports), 60.0);
+        assert_eq!(column_min_width(Column::Mac), 80.0);
+        assert_eq!(column_min_width(Column::Vendor), 80.0);
+        assert_eq!(column_min_width(Column::Banner), 80.0);
+    }
+
+    /// T9.7-B: without a saved width every column keeps the default
+    /// initial width used before saved widths existed.
+    #[test]
+    fn initial_column_width_without_saved_width_uses_defaults() {
+        assert_eq!(initial_column_width(Column::Ip, None), 130.0);
+        assert_eq!(initial_column_width(Column::Status, None), 96.0);
+        assert_eq!(initial_column_width(Column::Rtt, None), 80.0);
+        assert_eq!(initial_column_width(Column::Hostname, None), 220.0);
+        assert_eq!(initial_column_width(Column::Ports, None), 120.0);
+        assert_eq!(initial_column_width(Column::Mac, None), 140.0);
+        assert_eq!(initial_column_width(Column::Vendor, None), 180.0);
+        assert_eq!(initial_column_width(Column::Banner, None), 180.0);
+    }
+
+    /// T9.7-B: a valid saved width (finite, between the column minimum
+    /// and 2000.0) is used as the initial width; the boundaries are kept.
+    #[test]
+    fn initial_column_width_with_valid_saved_width() {
+        assert_eq!(initial_column_width(Column::Hostname, Some(200.0)), 200.0);
+        // Lower boundary: the column minimum (Ip: 60) is kept.
+        assert_eq!(initial_column_width(Column::Ip, Some(60.0)), 60.0);
+        // Upper boundary: 2000.0 is kept, just above is not.
+        assert_eq!(initial_column_width(Column::Ip, Some(2000.0)), 2000.0);
+        assert_eq!(initial_column_width(Column::Ip, Some(2000.01)), 130.0);
+    }
+
+    /// T9.7-B: invalid saved widths (below the column minimum, NaN,
+    /// infinite, negative, above 2000.0) fall back to the default.
+    #[test]
+    fn initial_column_width_with_invalid_saved_width_uses_default() {
+        // Below the minimum of the column (Ip: 60).
+        assert_eq!(initial_column_width(Column::Ip, Some(59.0)), 130.0);
+        assert_eq!(initial_column_width(Column::Ip, Some(f32::NAN)), 130.0);
+        assert_eq!(initial_column_width(Column::Ip, Some(f32::INFINITY)), 130.0);
+        assert_eq!(
+            initial_column_width(Column::Ip, Some(f32::NEG_INFINITY)),
+            130.0
+        );
+        assert_eq!(initial_column_width(Column::Ip, Some(-10.0)), 130.0);
+        assert_eq!(initial_column_width(Column::Ip, Some(5000.0)), 130.0);
+        // A width valid for another column can still be below this one.
+        assert_eq!(initial_column_width(Column::Rtt, Some(60.0)), 60.0);
+        assert_eq!(initial_column_width(Column::Hostname, Some(60.0)), 220.0);
+    }
+
+    /// T9.7-B: the last column ignores the saved width (remainder with
+    /// the same minimum as before); a valid saved width changes only the
+    /// initial width of the other columns.
+    #[test]
+    fn column_def_last_column_ignores_saved_width() {
+        assert_eq!(
+            column_def(Column::Vendor, true, Some(500.0)),
+            TableColumn::remainder().at_least(160.0)
+        );
+        assert_eq!(
+            column_def(Column::Banner, true, Some(5000.0)),
+            TableColumn::remainder().at_least(320.0)
+        );
+        // Valid saved width: the initial width changes, the minimum stays.
+        assert_eq!(
+            column_def(Column::Hostname, false, Some(200.0)),
+            TableColumn::initial(200.0).at_least(80.0)
+        );
+        // Invalid saved width: the default initial width is used.
+        assert_eq!(
+            column_def(Column::Hostname, false, Some(5000.0)),
+            TableColumn::initial(220.0).at_least(80.0)
         );
     }
 
