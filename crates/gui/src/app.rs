@@ -1469,8 +1469,9 @@ impl App {
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
                 // T9.2a: stable width across tabs, so switching tabs does
-                // not resize the window.
-                ui.set_min_width(460.0);
+                // not resize the window. T9.5-B: 520 pt so the wide port
+                // fields and the numeric fields fit without truncation.
+                ui.set_min_width(520.0);
                 // T9.2a: tab selector, always visible at the top.
                 ui.horizontal(|ui| {
                     ui.selectable_value(
@@ -1532,37 +1533,70 @@ impl App {
                     }
                     // T9.2a: "Scanning" tab, all the scan fields in a
                     // two-column grid (label, control) with generous
-                    // spacing.
+                    // spacing. T9.5-B: the "Host detection" section header
+                    // splits the fields into two grids (see below).
                     PrefsTab::Scanning => {
+                        // T9.5-B: palette read before the grid closures
+                        // borrow `ui` (as in `show_table`).
+                        let palette = theme::palette(ui.visuals().dark_mode);
+                        // T9.5-B: basic scan fields. The numeric fields all
+                        // share the same size (120x28); the text field is
+                        // 300 pt wide so the value is not cut off.
                         egui::Grid::new("prefs_scan_grid")
                             .num_columns(2)
-                            .spacing([12.0, 8.0])
+                            .min_col_width(250.0)
+                            .spacing([12.0, 10.0])
                             .show(ui, |ui| {
                                 ui.label(i18n::tr("gui_prefs_timeout"));
-                                ui.add(
+                                ui.add_sized(
+                                    [120.0, 28.0],
                                     egui::DragValue::new(&mut self.prefs_draft.timeout_ms)
                                         .range(1..=600_000),
                                 );
                                 ui.end_row();
                                 ui.label(i18n::tr("gui_prefs_threads"));
-                                ui.add(
+                                ui.add_sized(
+                                    [120.0, 28.0],
                                     egui::DragValue::new(&mut self.prefs_draft.threads)
                                         .range(MIN_THREADS..=MAX_THREADS),
                                 );
                                 ui.end_row();
                                 ui.label(i18n::tr("gui_prefs_ports"));
                                 // T9.2a: wide enough and not truncated
-                                // (the English label is longer).
+                                // (the English label is longer). T9.5-B:
+                                // 300 pt wide, min height 28.
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.prefs_draft.ports_text)
-                                        .desired_width(220.0),
+                                        .desired_width(300.0)
+                                        .min_size(egui::vec2(300.0, 28.0)),
                                 );
                                 ui.end_row();
-                                // Sezione "Rilevamento degli host" (T6.7c):
-                                // sonde TCP, porte di rilevamento, tentativi
-                                // extra e tabella ARP.
-                                ui.strong(i18n::tr("gui_prefs_detection_section"));
-                                ui.end_row();
+                            });
+                        // T9.5-B: "Host detection" section header. It cannot
+                        // live inside the grid: `Ui::add_space` panics in a
+                        // grid (egui debug_assert) and a separator inside the
+                        // grid stays in the first column, drawn vertically
+                        // (the grid lays its cells out horizontally). So the
+                        // header sits between the two grids: 8 pt above the
+                        // title, the title (small, uppercase, muted) and a
+                        // full-width separator below it.
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(
+                                i18n::tr("gui_prefs_detection_section").to_uppercase(),
+                            )
+                            .small()
+                            .color(palette.muted),
+                        );
+                        ui.separator();
+                        // T9.5-B: host detection fields (T6.7c): TCP probes,
+                        // probe ports, extra retries and the ARP table. Same
+                        // two-column grid and column widths as above.
+                        egui::Grid::new("prefs_scan_grid_detection")
+                            .num_columns(2)
+                            .min_col_width(250.0)
+                            .spacing([12.0, 10.0])
+                            .show(ui, |ui| {
                                 // Checkboxes on their own row (full width).
                                 ui.checkbox(
                                     &mut self.prefs_draft.tcp_probe,
@@ -1576,19 +1610,22 @@ impl App {
                                     egui::TextEdit::singleline(
                                         &mut self.prefs_draft.probe_ports_text,
                                     )
-                                    .desired_width(220.0),
+                                    .desired_width(300.0)
+                                    .min_size(egui::vec2(300.0, 28.0)),
                                 )
                                 .on_hover_text(i18n::tr("gui_prefs_probe_ports_hint"));
                                 ui.end_row();
                                 ui.label(i18n::tr("gui_prefs_retries"));
-                                ui.add(
+                                ui.add_sized(
+                                    [120.0, 28.0],
                                     egui::DragValue::new(&mut self.prefs_draft.retries)
                                         .range(MIN_RETRIES..=MAX_RETRIES),
                                 )
                                 .on_hover_text(i18n::tr("gui_prefs_retries_hint"));
                                 ui.end_row();
                                 ui.label(i18n::tr("gui_prefs_retry_timeout"));
-                                ui.add(
+                                ui.add_sized(
+                                    [120.0, 28.0],
                                     egui::DragValue::new(&mut self.prefs_draft.retry_timeout_ms)
                                         .range(MIN_RETRY_TIMEOUT_MS..=MAX_RETRY_TIMEOUT_MS),
                                 )
