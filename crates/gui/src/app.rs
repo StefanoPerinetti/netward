@@ -116,6 +116,37 @@ fn column_def(col: Column, is_last: bool, saved_width: Option<f32>) -> TableColu
     }
 }
 
+/// T9.7-C3: what to do with the width measured from a column header.
+/// `Save` stores the measured width, `Clear` removes any saved width
+/// (the column is back to its default), `Ignore` keeps the state
+/// unchanged (the measurement is not usable).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ColumnWidthAction {
+    /// Store this measured width.
+    Save(f32),
+    /// Remove the saved width: the measured width matches the default.
+    Clear,
+    /// The measurement is not usable (non-finite or non-positive).
+    Ignore,
+}
+
+/// T9.7-C3: decides the action for a width measured from a column
+/// header. A non-finite or non-positive measurement is ignored; a
+/// measurement within 0.5 pt of the default initial width
+/// (`initial_column_width(col, None)`) clears the saved width, so a
+/// future change of the defaults applies to every user; any other
+/// measurement is saved. Pure function, tested.
+fn column_width_action(col: Column, measured: f32) -> ColumnWidthAction {
+    if !measured.is_finite() || measured <= 0.0 {
+        return ColumnWidthAction::Ignore;
+    }
+    if (measured - initial_column_width(col, None)).abs() < 0.5 {
+        ColumnWidthAction::Clear
+    } else {
+        ColumnWidthAction::Save(measured)
+    }
+}
+
 /// Header title of a column, in uppercase with the sort arrow: "IP ▲"
 /// when the column is sorted ascending, "RTT ▼" when descending, no
 /// arrow for the other columns or when nothing is sorted. The glyphs
@@ -1152,6 +1183,14 @@ impl App {
         // Clic sull'intestazione raccolto qui e applicato dopo la tabella,
         // per non borroware state mutabilmente dentro la closure.
         let mut sort_click: Option<Column> = None;
+        // T9.7-C3: widths measured from the header rects, collected here
+        // (same pattern as `sort_click`) and applied after the table.
+        let mut measured_widths: Vec<(Column, f32)> = Vec::new();
+        // T9.7-C3: saved widths read before the closures borrow `self`.
+        let saved: Vec<Option<f32>> = columns
+            .iter()
+            .map(|c| self.state.column_width(*c))
+            .collect();
         // Stile di scorrimento "solid" per questa area: quando la barra e
         // necessaria e ben visibile e riconoscibile, non una sottile barra
         // fluttuante che si ingrandisce solo al passaggio del mouse.
@@ -1216,13 +1255,15 @@ impl App {
                         // L'ultima colonna visibile usa remainder: la si individua da
                         // `visible_columns` (dettaglio di disegno, nessuna logica nuova).
                         let last_col = columns.last().copied();
-                        for &col in &columns {
-                            table = table.column(column_def(col, last_col == Some(col), None));
+                        for (i, &col) in columns.iter().enumerate() {
+                            // T9.7-C3: the saved width is used as the
+                            // initial width (ignored for the last column).
+                            table = table.column(column_def(col, last_col == Some(col), saved[i]));
                         }
                         table
                             .header(36.0, |mut header| {
                                 for &col in &columns {
-                                    header.col(|ui| {
+                                    let (rect, _) = header.col(|ui| {
                                         // T9.4b-D: header background, painted before
                                         // the label. T9.4b-E2: the rect also covers the
                                         // table's cell margins vertically, so no
@@ -1274,6 +1315,14 @@ impl App {
                                             sort_click = Some(col);
                                         }
                                     });
+                                    // T9.7-C3: the header rect width is exactly
+                                    // the column width (same size as
+                                    // `Column::initial`). The last visible
+                                    // column is a remainder: it is not
+                                    // resizable and not saved.
+                                    if last_col != Some(col) {
+                                        measured_widths.push((col, rect.width()));
+                                    }
                                 }
                             })
                             .body(|body| {
@@ -1329,6 +1378,16 @@ impl App {
             });
         if let Some(col) = sort_click {
             self.state.toggle_sort(col);
+        }
+        // T9.7-C3: apply the widths measured from the header rects. The
+        // settings file is written elsewhere (on exit and in the other
+        // existing save points), not here.
+        for (col, w) in measured_widths {
+            match column_width_action(col, w) {
+                ColumnWidthAction::Save(x) => self.state.set_column_width(col, x),
+                ColumnWidthAction::Clear => self.state.clear_column_width(col),
+                ColumnWidthAction::Ignore => {}
+            }
         }
     }
 
@@ -2395,6 +2454,63 @@ mod tests {
         assert_eq!(
             column_def(Column::Hostname, false, Some(5000.0)),
             TableColumn::initial(220.0).at_least(80.0)
+        );
+    }
+
+    /// T9.7-C3: non-finite or non-positive measured widths are ignored,
+    /// for more than one column.
+    #[test]
+    fn column_width_action_ignores_invalid_widths() {
+        for col in [Column::Ip, Column::Hostname] {
+            assert_eq!(
+                column_width_action(col, f32::NAN),
+                ColumnWidthAction::Ignore
+            );
+            assert_eq!(
+                column_width_action(col, f32::INFINITY),
+                ColumnWidthAction::Ignore
+            );
+            assert_eq!(
+                column_width_action(col, f32::NEG_INFINITY),
+                ColumnWidthAction::Ignore
+            );
+            assert_eq!(column_width_action(col, 0.0), ColumnWidthAction::Ignore);
+            assert_eq!(column_width_action(col, -1.0), ColumnWidthAction::Ignore);
+        }
+    }
+
+    /// T9.7-C3: a measured width equal to (or within 0.5 pt of) the
+    /// default clears the saved width; a clearly different one is saved.
+    /// Tested on two columns with different defaults (Ip: 130.0,
+    /// Hostname: 220.0).
+    #[test]
+    fn column_width_action_clears_or_saves_against_default() {
+        // Exact default: cleared.
+        assert_eq!(
+            column_width_action(Column::Ip, 130.0),
+            ColumnWidthAction::Clear
+        );
+        assert_eq!(
+            column_width_action(Column::Hostname, 220.0),
+            ColumnWidthAction::Clear
+        );
+        // Within 0.5 pt of the default: cleared too.
+        assert_eq!(
+            column_width_action(Column::Ip, 130.3),
+            ColumnWidthAction::Clear
+        );
+        assert_eq!(
+            column_width_action(Column::Hostname, 219.6),
+            ColumnWidthAction::Clear
+        );
+        // Clearly different: saved as measured.
+        assert_eq!(
+            column_width_action(Column::Ip, 135.0),
+            ColumnWidthAction::Save(135.0)
+        );
+        assert_eq!(
+            column_width_action(Column::Hostname, 225.0),
+            ColumnWidthAction::Save(225.0)
         );
     }
 

@@ -430,16 +430,12 @@ impl AppState {
     }
     /// Saved width of a column, if any (T9.7-C1). The map is keyed by
     /// `Column::name()`, the stable identifier used in the settings file.
-    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
-    #[allow(dead_code)]
     pub fn column_width(&self, col: Column) -> Option<f32> {
         self.column_widths.get(col.name()).copied()
     }
     /// Stores the width of a column (T9.7-C1). Only finite, positive
     /// values are saved; NaN, infinite, zero and negative widths are
     /// ignored (the previous value, if any, stays unchanged).
-    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
-    #[allow(dead_code)]
     pub fn set_column_width(&mut self, col: Column, width: f32) {
         if width.is_finite() && width > 0.0 {
             self.column_widths.insert(col.name().to_string(), width);
@@ -447,8 +443,6 @@ impl AppState {
     }
     /// Removes the saved width of a column (T9.7-C1); a no-op when the
     /// column has no saved width.
-    // T9.7-C1: not used yet; used from T9.7-C2/C3, remove this `allow` then.
-    #[allow(dead_code)]
     pub fn clear_column_width(&mut self, col: Column) {
         self.column_widths.remove(col.name());
     }
