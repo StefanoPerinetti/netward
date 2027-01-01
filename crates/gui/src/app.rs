@@ -1183,8 +1183,9 @@ impl App {
         // Clic sull'intestazione raccolto qui e applicato dopo la tabella,
         // per non borroware state mutabilmente dentro la closure.
         let mut sort_click: Option<Column> = None;
-        // T9.7-C3: widths measured from the header rects, collected here
-        // (same pattern as `sort_click`) and applied after the table.
+        // T9.7-C3b: column widths measured from the table body
+        // (`TableBody::widths()`), collected here (same pattern as
+        // `sort_click`) and applied after the table.
         let mut measured_widths: Vec<(Column, f32)> = Vec::new();
         // T9.7-C3: saved widths read before the closures borrow `self`.
         let saved: Vec<Option<f32>> = columns
@@ -1263,7 +1264,7 @@ impl App {
                         table
                             .header(36.0, |mut header| {
                                 for &col in &columns {
-                                    let (rect, _) = header.col(|ui| {
+                                    header.col(|ui| {
                                         // T9.4b-D: header background, painted before
                                         // the label. T9.4b-E2: the rect also covers the
                                         // table's cell margins vertically, so no
@@ -1315,17 +1316,28 @@ impl App {
                                             sort_click = Some(col);
                                         }
                                     });
-                                    // T9.7-C3: the header rect width is exactly
-                                    // the column width (same size as
-                                    // `Column::initial`). The last visible
-                                    // column is a remainder: it is not
-                                    // resizable and not saved.
-                                    if last_col != Some(col) {
-                                        measured_widths.push((col, rect.width()));
-                                    }
                                 }
                             })
                             .body(|body| {
+                                // T9.7-C3b: the real column widths come from
+                                // `TableBody::widths()` (inner widths, without
+                                // cell margins and column lines, one per column,
+                                // in column order, read from the table state).
+                                // The C3 header rect was the content min_rect,
+                                // not the column width. The values are copied
+                                // into `measured_widths` before `body` is moved
+                                // into `rows`, because `widths` is an immutable
+                                // borrow of `body`.
+                                let widths = body.widths();
+                                if widths.len() == columns.len() {
+                                    for (i, &col) in columns.iter().enumerate() {
+                                        // The last visible column is a remainder:
+                                        // not resizable, not saved.
+                                        if last_col != Some(col) {
+                                            measured_widths.push((col, widths[i]));
+                                        }
+                                    }
+                                }
                                 body.rows(30.0, view.len(), |mut row| {
                                     let idx = view[row.index()];
                                     let alive = self.state.rows[idx].is_alive();
@@ -1379,7 +1391,7 @@ impl App {
         if let Some(col) = sort_click {
             self.state.toggle_sort(col);
         }
-        // T9.7-C3: apply the widths measured from the header rects. The
+        // T9.7-C3b: apply the widths measured from the table body. The
         // settings file is written elsewhere (on exit and in the other
         // existing save points), not here.
         for (col, w) in measured_widths {
@@ -2511,6 +2523,65 @@ mod tests {
         assert_eq!(
             column_width_action(Column::Hostname, 225.0),
             ColumnWidthAction::Save(225.0)
+        );
+    }
+
+    /// T9.7-C3b: headless probe for the width measurement. Draws the
+    /// results table for a few frames with a headless egui context and a
+    /// fixed window size (deterministic available width). The table state
+    /// (the column widths) lives in the egui context, so each phase uses a
+    /// fresh context: a saved width is only used as the *initial* width when
+    /// there is no stored table state yet. With the default settings every
+    /// measured width matches the default initial width, so nothing is saved
+    /// and the width map stays empty. With `Ip` saved at 200.0 the column
+    /// starts at 200.0 and is measured back unchanged.
+    #[test]
+    fn measured_widths_follow_saved_width_in_table() {
+        use netward_core::result::ScanEvent;
+
+        // Fixed window size: the available width (and therefore the measured
+        // widths) is deterministic.
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+
+        let mut app = App::with_config_path(None);
+        for ip in ["10.0.0.1", "10.0.0.2", "10.0.0.3"] {
+            app.state.apply_event(ScanEvent::HostDone(host_ip(ip)));
+        }
+
+        // Phase 1 - default settings: every measured width matches the
+        // default, so the width map stays empty.
+        let ctx = egui::Context::default();
+        for _ in 0..5 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.show_table(ui))
+                .drop_without_applying_deltas();
+        }
+        assert!(
+            app.state.column_widths().is_empty(),
+            "expected no saved widths, got {:?}",
+            app.state.column_widths()
+        );
+
+        // Phase 2 - a saved width is used as the initial width (fresh context,
+        // so there is no stored table state) and measured back unchanged.
+        app.state.set_column_width(Column::Ip, 200.0);
+        let ctx = egui::Context::default();
+        for _ in 0..5 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.show_table(ui))
+                .drop_without_applying_deltas();
+        }
+        assert_eq!(
+            app.state.column_width(Column::Ip),
+            Some(200.0),
+            "expected Ip=200.0, got {:?}",
+            app.state.column_widths()
         );
     }
 
