@@ -536,11 +536,25 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       usare la funzione `persistence` di eframe). La POSIZIONE non si salva: egui non espone
       dove sono i monitor, quindi non si puo sapere se una posizione salvata e ancora
       visibile (schermo scollegato); la sceglie il sistema operativo
-- [ ] T9.7 Larghezze delle colonne ricordate tra le sessioni (vedi T6.4)
+- [x] T9.7 Larghezze delle colonne ricordate tra le sessioni (vedi T6.4). Fatto in passi A, B, C1,
+      C2, C3, C3b: sezione `[column_widths]` nel file delle impostazioni (chiave =
+      `Column::name()`), si salvano solo le colonne diverse dal predefinito (oltre 0,5 pt),
+      l'ultima colonna (`remainder`) non si salva; misura da `TableBody::widths()`
+      (NON dal rettangolo dell'intestazione, che e la larghezza del testo)
 - [x] T9.8 Ordinamento predefinito con gli host vivi in cima; filtro "solo vivi" ben visibile
-- [ ] T9.9 macOS 27: se MAC e Vendor sono vuoti per tutti gli host vivi, avviso con il comando
-      `arp -an | netward ... --arp-file -` (la GUI non legge stdin: valutare un campo
-      "Tabella ARP da file" nelle Preferenze)
+- [ ] T9.9 macOS 27: MAC e Vendor vuoti per tutti gli host vivi. Decisione dell'utente
+      (2027-01-01): avviso + campo "File tabella ARP" nelle Preferenze. Passi:
+      - [ ] T9.9-A collegamento: `Preferences.arp_file_text` (vuoto = tabella di sistema),
+            `Settings.arp_file`, `to_config` -> `ScanConfig.arp_file`
+      - [ ] T9.9-B Preferenze (scheda Scansione): riga "File tabella ARP" con campo, pulsante
+            Sfoglia (rfd) e validazione (il file deve esistere ed essere un file);
+            attenzione all'altezza del modale (la scheda cresce di circa 38 pt)
+      - [ ] T9.9-C avviso a fine scansione (solo macOS): funzione pura
+            `arp_hint_needed(...)`, gravita Warning, testo `gui_status_arp_hint`
+      - chiavi it/en gia presenti: `gui_prefs_arp_file`, `_hint`, `_browse`,
+        `gui_prefs_err_arp_file_missing`, `gui_status_arp_hint`
+      - nota: `it.toml` e tutto ASCII (niente accenti: "e" per "e'", "piu"); valutare una
+        passata di accenti corretti in una fase a parte
 
 ## Fase 10: nuove funzionalita
 
