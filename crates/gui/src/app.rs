@@ -372,6 +372,19 @@ fn prefs_escape_closes(is_top_modal: bool, any_popup_open: bool, escape_pressed:
     is_top_modal && !any_popup_open && escape_pressed
 }
 
+/// T9.5-D3: fixed natural width of the Preferences tab content, so the
+/// modal window keeps the same dimensions whichever tab is selected.
+/// Measured with a headless egui pass (real fonts) on the "Scanning"
+/// tab (the widest), in Italian and English: 622 pt in both languages.
+/// The maximum rounded up to the next multiple of 10 is used.
+const PREFS_CONTENT_WIDTH: f32 = 630.0;
+/// T9.5-D3: fixed natural height of the Preferences tab content (see
+/// `PREFS_CONTENT_WIDTH`). Measured on the "Scanning" tab: 392 pt in
+/// both languages, rounded up to 400. The tab content is wrapped in a
+/// scroll area of this height, so the shorter "Application" tab leaves
+/// empty space below instead of shrinking the window.
+const PREFS_CONTENT_HEIGHT: f32 = 400.0;
+
 /// T9.6: window state to persist: the last "normal" inner size and the
 /// maximized flag.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1508,10 +1521,6 @@ impl App {
         let response = egui::Modal::new(egui::Id::unique("prefs_modal")).show(ctx, |ui| {
             ui.heading(i18n::tr("gui_prefs_title"));
             ui.separator();
-            // T9.2a: stable width across tabs, so switching tabs does
-            // not resize the window. T9.5-B: 520 pt so the wide port
-            // fields and the numeric fields fit without truncation.
-            ui.set_min_width(520.0);
             // T9.2a: tab selector, always visible at the top.
             ui.horizontal(|ui| {
                 ui.selectable_value(
@@ -1526,173 +1535,194 @@ impl App {
                 );
             });
             ui.separator();
-            match self.prefs_tab {
-                // T9.2a: "Application" tab, for now only the language
-                // selector (T7.5): applied immediately. Fixed id (not
-                // derived from the text): changing language does not
-                // change the widget identity.
-                PrefsTab::Application => {
-                    let items = language_items();
-                    let selected = language_selected_label(&self.language);
-                    // T9.2b: theme selector, applied and saved
-                    // immediately (like the language; Cancel does
-                    // not undo it). Fixed id: changing language
-                    // does not change the widget identity.
-                    let theme_items = theme_items();
-                    let theme_selected = theme_selected_label(self.theme);
-                    // T9.5-C: two-column grid (label, control) so the
-                    // two ComboBoxes start at the same x. Same width
-                    // (160 pt) for both selectors.
-                    egui::Grid::new("prefs_app_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 10.0])
-                        .show(ui, |ui| {
-                            ui.label(i18n::tr("gui_prefs_language"));
-                            egui::ComboBox::from_id_salt("prefs_language")
-                                .selected_text(selected)
-                                .width(160.0)
-                                .show_ui(ui, |ui| {
-                                    for (code, label) in &items {
-                                        if ui
-                                            .selectable_label(*code == self.language, label)
-                                            .clicked()
-                                        {
-                                            self.set_language(code);
-                                        }
-                                    }
+            // T9.5-D3: the tab content goes in a scroll area with a fixed
+            // height and minimum width, so the window keeps the same
+            // dimensions whichever tab is selected. `auto_shrink([false,
+            // false])` makes the shorter "Application" tab fill the same
+            // height (empty below); on a short app window the content
+            // scrolls instead of shrinking the window.
+            let content_height = PREFS_CONTENT_HEIGHT.min(ctx.content_rect().height() * 0.6);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(content_height)
+                .show(ui, |ui| {
+                    ui.set_min_width(PREFS_CONTENT_WIDTH);
+                    match self.prefs_tab {
+                        // T9.2a: "Application" tab, for now only the language
+                        // selector (T7.5): applied immediately. Fixed id (not
+                        // derived from the text): changing language does not
+                        // change the widget identity.
+                        PrefsTab::Application => {
+                            let items = language_items();
+                            let selected = language_selected_label(&self.language);
+                            // T9.2b: theme selector, applied and saved
+                            // immediately (like the language; Cancel does
+                            // not undo it). Fixed id: changing language
+                            // does not change the widget identity.
+                            let theme_items = theme_items();
+                            let theme_selected = theme_selected_label(self.theme);
+                            // T9.5-C: two-column grid (label, control) so the
+                            // two ComboBoxes start at the same x. Same width
+                            // (160 pt) for both selectors.
+                            egui::Grid::new("prefs_app_grid")
+                                .num_columns(2)
+                                .spacing([12.0, 10.0])
+                                .show(ui, |ui| {
+                                    ui.label(i18n::tr("gui_prefs_language"));
+                                    egui::ComboBox::from_id_salt("prefs_language")
+                                        .selected_text(selected)
+                                        .width(160.0)
+                                        .show_ui(ui, |ui| {
+                                            for (code, label) in &items {
+                                                if ui
+                                                    .selectable_label(*code == self.language, label)
+                                                    .clicked()
+                                                {
+                                                    self.set_language(code);
+                                                }
+                                            }
+                                        });
+                                    ui.end_row();
+                                    ui.label(i18n::tr("gui_prefs_theme"));
+                                    egui::ComboBox::from_id_salt("prefs_theme")
+                                        .selected_text(theme_selected)
+                                        .width(160.0)
+                                        .show_ui(ui, |ui| {
+                                            for (choice, label) in &theme_items {
+                                                if ui
+                                                    .selectable_label(self.theme == *choice, label)
+                                                    .clicked()
+                                                {
+                                                    self.set_theme(ctx, *choice);
+                                                }
+                                            }
+                                        });
+                                    ui.end_row();
                                 });
-                            ui.end_row();
-                            ui.label(i18n::tr("gui_prefs_theme"));
-                            egui::ComboBox::from_id_salt("prefs_theme")
-                                .selected_text(theme_selected)
-                                .width(160.0)
-                                .show_ui(ui, |ui| {
-                                    for (choice, label) in &theme_items {
-                                        if ui
-                                            .selectable_label(self.theme == *choice, label)
-                                            .clicked()
-                                        {
-                                            self.set_theme(ctx, *choice);
-                                        }
-                                    }
+                        }
+                        // T9.2a: "Scanning" tab, all the scan fields in a
+                        // two-column grid (label, control) with generous
+                        // spacing. T9.5-B: the "Host detection" section header
+                        // splits the fields into two grids (see below).
+                        PrefsTab::Scanning => {
+                            // T9.5-B: palette read before the grid closures
+                            // borrow `ui` (as in `show_table`).
+                            let palette = theme::palette(ui.visuals().dark_mode);
+                            // T9.5-B2: basic scan fields. The numeric fields all
+                            // share the same size (120x28); the text field is
+                            // 400 pt wide so the default value is not cut off.
+                            // Both grids use min_col_width 210 so their control
+                            // columns start at the same x (grid B below).
+                            egui::Grid::new("prefs_scan_grid")
+                                .num_columns(2)
+                                .min_col_width(210.0)
+                                .spacing([12.0, 10.0])
+                                .show(ui, |ui| {
+                                    ui.label(i18n::tr("gui_prefs_timeout"));
+                                    ui.add_sized(
+                                        [120.0, 28.0],
+                                        egui::DragValue::new(&mut self.prefs_draft.timeout_ms)
+                                            .range(1..=600_000),
+                                    );
+                                    ui.end_row();
+                                    ui.label(i18n::tr("gui_prefs_threads"));
+                                    ui.add_sized(
+                                        [120.0, 28.0],
+                                        egui::DragValue::new(&mut self.prefs_draft.threads)
+                                            .range(MIN_THREADS..=MAX_THREADS),
+                                    );
+                                    ui.end_row();
+                                    ui.label(i18n::tr("gui_prefs_ports"));
+                                    // T9.2a: wide enough and not truncated
+                                    // (the English label is longer). T9.5-B2:
+                                    // 400 pt wide so the default port list
+                                    // (about 380 pt) is not cut off.
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.prefs_draft.ports_text,
+                                        )
+                                        .desired_width(400.0)
+                                        .min_size(egui::vec2(400.0, 28.0)),
+                                    );
+                                    ui.end_row();
                                 });
-                            ui.end_row();
-                        });
-                }
-                // T9.2a: "Scanning" tab, all the scan fields in a
-                // two-column grid (label, control) with generous
-                // spacing. T9.5-B: the "Host detection" section header
-                // splits the fields into two grids (see below).
-                PrefsTab::Scanning => {
-                    // T9.5-B: palette read before the grid closures
-                    // borrow `ui` (as in `show_table`).
-                    let palette = theme::palette(ui.visuals().dark_mode);
-                    // T9.5-B2: basic scan fields. The numeric fields all
-                    // share the same size (120x28); the text field is
-                    // 400 pt wide so the default value is not cut off.
-                    // Both grids use min_col_width 210 so their control
-                    // columns start at the same x (grid B below).
-                    egui::Grid::new("prefs_scan_grid")
-                        .num_columns(2)
-                        .min_col_width(210.0)
-                        .spacing([12.0, 10.0])
-                        .show(ui, |ui| {
-                            ui.label(i18n::tr("gui_prefs_timeout"));
-                            ui.add_sized(
-                                [120.0, 28.0],
-                                egui::DragValue::new(&mut self.prefs_draft.timeout_ms)
-                                    .range(1..=600_000),
+                            // T9.5-B: "Host detection" section header. It cannot
+                            // live inside the grid: `Ui::add_space` panics in a
+                            // grid (egui debug_assert) and a separator inside the
+                            // grid stays in the first column, drawn vertically
+                            // (the grid lays its cells out horizontally). So the
+                            // header sits between the two grids: 8 pt above the
+                            // title, the title (small, uppercase, muted) and a
+                            // full-width separator below it.
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new(
+                                    i18n::tr("gui_prefs_detection_section").to_uppercase(),
+                                )
+                                .small()
+                                .color(palette.muted),
                             );
-                            ui.end_row();
-                            ui.label(i18n::tr("gui_prefs_threads"));
-                            ui.add_sized(
-                                [120.0, 28.0],
-                                egui::DragValue::new(&mut self.prefs_draft.threads)
-                                    .range(MIN_THREADS..=MAX_THREADS),
-                            );
-                            ui.end_row();
-                            ui.label(i18n::tr("gui_prefs_ports"));
-                            // T9.2a: wide enough and not truncated
-                            // (the English label is longer). T9.5-B2:
-                            // 400 pt wide so the default port list
-                            // (about 380 pt) is not cut off.
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.prefs_draft.ports_text)
-                                    .desired_width(400.0)
-                                    .min_size(egui::vec2(400.0, 28.0)),
-                            );
-                            ui.end_row();
-                        });
-                    // T9.5-B: "Host detection" section header. It cannot
-                    // live inside the grid: `Ui::add_space` panics in a
-                    // grid (egui debug_assert) and a separator inside the
-                    // grid stays in the first column, drawn vertically
-                    // (the grid lays its cells out horizontally). So the
-                    // header sits between the two grids: 8 pt above the
-                    // title, the title (small, uppercase, muted) and a
-                    // full-width separator below it.
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(i18n::tr("gui_prefs_detection_section").to_uppercase())
-                            .small()
-                            .color(palette.muted),
-                    );
-                    ui.separator();
-                    // T9.5-B2: the TCP probe checkbox sits outside the
-                    // grids (its own full-width row), so the first column
-                    // of both grids holds only short labels and the two
-                    // control columns start at the same x.
-                    ui.add_space(6.0);
-                    ui.checkbox(
-                        &mut self.prefs_draft.tcp_probe,
-                        i18n::tr("gui_prefs_tcp_probe"),
-                    )
-                    .on_hover_text(i18n::tr("gui_prefs_tcp_probe_hint"));
-                    ui.add_space(6.0);
-                    // T9.5-B: host detection fields (T6.7c): probe ports,
-                    // extra retries and the retry timeout. Same two-column
-                    // grid and column widths as grid A above.
-                    egui::Grid::new("prefs_scan_grid_detection")
-                        .num_columns(2)
-                        .min_col_width(210.0)
-                        .spacing([12.0, 10.0])
-                        .show(ui, |ui| {
-                            ui.label(i18n::tr("gui_prefs_probe_ports"));
-                            ui.add_enabled(
-                                self.prefs_draft.tcp_probe,
-                                egui::TextEdit::singleline(&mut self.prefs_draft.probe_ports_text)
-                                    .desired_width(400.0)
-                                    .min_size(egui::vec2(400.0, 28.0)),
+                            ui.separator();
+                            // T9.5-B2: the TCP probe checkbox sits outside the
+                            // grids (its own full-width row), so the first column
+                            // of both grids holds only short labels and the two
+                            // control columns start at the same x.
+                            ui.add_space(6.0);
+                            ui.checkbox(
+                                &mut self.prefs_draft.tcp_probe,
+                                i18n::tr("gui_prefs_tcp_probe"),
                             )
-                            .on_hover_text(i18n::tr("gui_prefs_probe_ports_hint"));
-                            ui.end_row();
-                            ui.label(i18n::tr("gui_prefs_retries"));
-                            ui.add_sized(
-                                [120.0, 28.0],
-                                egui::DragValue::new(&mut self.prefs_draft.retries)
-                                    .range(MIN_RETRIES..=MAX_RETRIES),
+                            .on_hover_text(i18n::tr("gui_prefs_tcp_probe_hint"));
+                            ui.add_space(6.0);
+                            // T9.5-B: host detection fields (T6.7c): probe ports,
+                            // extra retries and the retry timeout. Same two-column
+                            // grid and column widths as grid A above.
+                            egui::Grid::new("prefs_scan_grid_detection")
+                                .num_columns(2)
+                                .min_col_width(210.0)
+                                .spacing([12.0, 10.0])
+                                .show(ui, |ui| {
+                                    ui.label(i18n::tr("gui_prefs_probe_ports"));
+                                    ui.add_enabled(
+                                        self.prefs_draft.tcp_probe,
+                                        egui::TextEdit::singleline(
+                                            &mut self.prefs_draft.probe_ports_text,
+                                        )
+                                        .desired_width(400.0)
+                                        .min_size(egui::vec2(400.0, 28.0)),
+                                    )
+                                    .on_hover_text(i18n::tr("gui_prefs_probe_ports_hint"));
+                                    ui.end_row();
+                                    ui.label(i18n::tr("gui_prefs_retries"));
+                                    ui.add_sized(
+                                        [120.0, 28.0],
+                                        egui::DragValue::new(&mut self.prefs_draft.retries)
+                                            .range(MIN_RETRIES..=MAX_RETRIES),
+                                    )
+                                    .on_hover_text(i18n::tr("gui_prefs_retries_hint"));
+                                    ui.end_row();
+                                    ui.label(i18n::tr("gui_prefs_retry_timeout"));
+                                    ui.add_sized(
+                                        [120.0, 28.0],
+                                        egui::DragValue::new(
+                                            &mut self.prefs_draft.retry_timeout_ms,
+                                        )
+                                        .range(MIN_RETRY_TIMEOUT_MS..=MAX_RETRY_TIMEOUT_MS),
+                                    )
+                                    .on_hover_text(i18n::tr("gui_prefs_retry_timeout_hint"));
+                                    ui.end_row();
+                                });
+                            // T9.5-B2: the ARP checkbox sits outside the grids
+                            // (its own full-width row), like the TCP probe above.
+                            ui.add_space(6.0);
+                            ui.checkbox(
+                                &mut self.prefs_draft.arp_detect,
+                                i18n::tr("gui_prefs_arp_detect"),
                             )
-                            .on_hover_text(i18n::tr("gui_prefs_retries_hint"));
-                            ui.end_row();
-                            ui.label(i18n::tr("gui_prefs_retry_timeout"));
-                            ui.add_sized(
-                                [120.0, 28.0],
-                                egui::DragValue::new(&mut self.prefs_draft.retry_timeout_ms)
-                                    .range(MIN_RETRY_TIMEOUT_MS..=MAX_RETRY_TIMEOUT_MS),
-                            )
-                            .on_hover_text(i18n::tr("gui_prefs_retry_timeout_hint"));
-                            ui.end_row();
-                        });
-                    // T9.5-B2: the ARP checkbox sits outside the grids
-                    // (its own full-width row), like the TCP probe above.
-                    ui.add_space(6.0);
-                    ui.checkbox(
-                        &mut self.prefs_draft.arp_detect,
-                        i18n::tr("gui_prefs_arp_detect"),
-                    )
-                    .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
-                }
-            }
+                            .on_hover_text(i18n::tr("gui_prefs_arp_detect_hint"));
+                        }
+                    }
+                });
             // Error and Apply/Cancel below the tabs: they apply to
             // both tabs (T9.2a).
             if !self.prefs_error.is_empty() {
