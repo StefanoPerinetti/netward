@@ -9,6 +9,7 @@ use crate::state::{ports_to_text, Column, Preferences, ALL_COLUMNS};
 use netward_core::config::ScanConfig;
 use netward_core::i18n;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -53,6 +54,13 @@ pub struct Settings {
     pub window_width: Option<f32>,
     pub window_height: Option<f32>,
     pub window_maximized: bool,
+    /// Column widths in points (T9.7-A): key = stable column name
+    /// (`Column::name()`), value = width in points. Old files without
+    /// this field load with an empty map (struct-level `#[serde(default)]`).
+    /// Values from a hand-edited file (NaN, infinite, non-positive,
+    /// absurd) are discarded by `sanitize_column_widths` at load time.
+    /// Placed last: the TOML serializer requires values before tables.
+    pub column_widths: BTreeMap<String, f32>,
 }
 
 /// Valore predefinito del campo `language`: "auto" (lingua del sistema).
@@ -96,6 +104,8 @@ impl Default for Settings {
             window_width: None,
             window_height: None,
             window_maximized: false,
+            // Column widths (T9.7-A): empty until the user resizes columns.
+            column_widths: BTreeMap::new(),
         }
     }
 }
@@ -153,6 +163,21 @@ pub fn fit_size_to_monitor(size: (f32, f32), monitor_size: Option<(f32, f32)>) -
     )
 }
 
+/// Maximum column width accepted from a settings file (T9.7-A): a saved
+/// width above this is absurd (hand-edited file) and is discarded.
+const MAX_COLUMN_WIDTH: f32 = 2000.0;
+
+/// Keeps only the usable saved column widths (T9.7-A): NaN, infinite,
+/// non-positive and absurd (> MAX_COLUMN_WIDTH) values are discarded;
+/// the others are kept unchanged. Pure function: no file, no egui.
+pub fn sanitize_column_widths(widths: &BTreeMap<String, f32>) -> BTreeMap<String, f32> {
+    widths
+        .iter()
+        .filter(|(_, v)| v.is_finite() && **v > 0.0 && **v <= MAX_COLUMN_WIDTH)
+        .map(|(k, v)| (k.clone(), *v))
+        .collect()
+}
+
 /// Percorso del file di configurazione.
 ///
 /// - macOS: `<home>/Library/Application Support/Netward/config.toml`
@@ -199,7 +224,14 @@ pub fn load_structured(path: &Path) -> (Settings, Option<LoadError>) {
         Err(_) => return (Settings::default(), Some(LoadError::Unreadable)),
     };
     match toml::from_str::<Settings>(&content) {
-        Ok(s) => (s, None),
+        Ok(mut s) => {
+            // Column widths (T9.7-A): sanitized at load time, so absurd
+            // values from a hand-edited file never reach the GUI. The
+            // window fields are NOT sanitized here (they are sanitized at
+            // the point of use, see `initial_window_size`).
+            s.column_widths = sanitize_column_widths(&s.column_widths);
+            (s, None)
+        }
         Err(e) => {
             // Numero di riga dall'errore della libreria: conteggio dei '\n'
             // prima dell'inizio dello span. Lo span e in byte: si lavora sui
@@ -361,7 +393,9 @@ impl Settings {
     /// "auto" perche la lingua e gestita da `App` (vedi `save_settings`,
     /// che lo sovrascrive con la scelta dell'utente prima di salvare).
     /// Lo stesso vale per i campi della finestra (T9.6): `save_settings`
-    /// li sovrascrive con lo stato tracciato della finestra.
+    /// li sovrascrive con lo stato tracciato della finestra. Lo stesso vale
+    /// per le larghezze delle colonne (T9.7-A): mappa vuota, `save_settings`
+    /// la sovrascrive con le larghezze tracciate dalla GUI.
     pub fn from_app(
         prefs: &Preferences,
         start_ip: &str,
@@ -388,6 +422,9 @@ impl Settings {
             window_width: None,
             window_height: None,
             window_maximized: false,
+            // Column widths (T9.7-A): empty map, overwritten by
+            // `save_settings` with the widths tracked by the GUI (step C).
+            column_widths: BTreeMap::new(),
         }
     }
 }
@@ -1073,5 +1110,76 @@ mod tests {
             fit_size_to_monitor((1000.0, 640.0), Some((f32::NAN, 1080.0))),
             (1000.0, 640.0)
         );
+    }
+
+    /// Round-trip of the `column_widths` field (T9.7-A): a map with a few
+    /// columns is saved and reloaded unchanged.
+    #[test]
+    fn round_trip_column_widths() {
+        let dir = std::env::temp_dir().join(format!(
+            "netward_settings_colwidths_rt_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        let path = dir.join("config.toml");
+        let mut widths = BTreeMap::new();
+        widths.insert("Ip".to_string(), 130.0);
+        widths.insert("Stato".to_string(), 95.25);
+        widths.insert("RTT".to_string(), 60.0);
+        let s = Settings {
+            column_widths: widths,
+            ..Settings::default()
+        };
+        save_to(&path, &s).expect("salvataggio riuscito");
+        let (loaded, msg) = load_from(&path);
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.column_widths.get("Ip"), Some(&130.0));
+        assert_eq!(loaded.column_widths.get("Stato"), Some(&95.25));
+        assert_eq!(loaded.column_widths.get("RTT"), Some(&60.0));
+        assert!(msg.is_none());
+        cleanup(&dir);
+    }
+
+    /// Old file without the `column_widths` field (T9.7-A): loads with an
+    /// empty map and no error.
+    #[test]
+    fn old_file_without_column_widths_loads_empty_map() {
+        let dir = std::env::temp_dir().join(format!(
+            "netward_settings_colwidths_vecchio_{}",
+            std::process::id()
+        ));
+        cleanup(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        let path = dir.join("config.toml");
+        // File as before T9.7-A: no column_widths field.
+        std::fs::write(&path, "timeout_ms = 500\nthreads = 50\n").unwrap();
+        let (s, msg) = load_from(&path);
+        assert!(msg.is_none());
+        assert!(s.column_widths.is_empty());
+        cleanup(&dir);
+    }
+
+    /// `sanitize_column_widths` (T9.7-A): NaN, infinite, zero, negative
+    /// and absurd (> 2000) values are discarded; valid values are kept
+    /// unchanged. The boundary 2000.0 is kept, just above is discarded.
+    #[test]
+    fn sanitize_column_widths_discards_invalid_values() {
+        let mut widths = BTreeMap::new();
+        widths.insert("nan".to_string(), f32::NAN);
+        widths.insert("inf".to_string(), f32::INFINITY);
+        widths.insert("zero".to_string(), 0.0);
+        widths.insert("neg".to_string(), -5.0);
+        widths.insert("huge".to_string(), 5000.0);
+        widths.insert("ok".to_string(), 130.0);
+        let out = sanitize_column_widths(&widths);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out.get("ok"), Some(&130.0));
+        // Boundary: exactly 2000.0 is kept, just above is discarded.
+        let mut edge = BTreeMap::new();
+        edge.insert("max".to_string(), 2000.0);
+        edge.insert("over".to_string(), 2000.01);
+        let out = sanitize_column_widths(&edge);
+        assert_eq!(out.get("max"), Some(&2000.0));
+        assert_eq!(out.get("over"), None);
     }
 }
