@@ -339,15 +339,16 @@ fn language_selected_label(current: &str) -> String {
         .unwrap_or_else(|| current.to_string())
 }
 
-/// T9.2a: tab of the Preferences window. "Application" holds the
-/// language selector (later the theme and other app preferences);
-/// "Scanning" holds all the scan fields. Remembered for the session
-/// only: never saved to disk and never part of `Settings`.
+/// T9.2a: tab of the Preferences window. "Scanning" holds all the scan
+/// fields and is the first (default) tab, since scan options change much
+/// more often; "Application" holds the language selector (later the theme
+/// and other app preferences). Remembered for the session only: never
+/// saved to disk and never part of `Settings`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum PrefsTab {
     #[default]
-    Application,
     Scanning,
+    Application,
 }
 
 /// T9.2a: tab to keep after pressing "Apply". A validation error comes
@@ -1558,15 +1559,16 @@ impl App {
             ui.separator();
             // T9.2a: tab selector, always visible at the top.
             ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut self.prefs_tab,
-                    PrefsTab::Application,
-                    i18n::tr("gui_prefs_tab_app"),
-                );
+                // T9.5-G: "Scanning" first (default tab), "Application" second.
                 ui.selectable_value(
                     &mut self.prefs_tab,
                     PrefsTab::Scanning,
                     i18n::tr("gui_prefs_tab_scan"),
+                );
+                ui.selectable_value(
+                    &mut self.prefs_tab,
+                    PrefsTab::Application,
+                    i18n::tr("gui_prefs_tab_app"),
                 );
             });
             ui.separator();
@@ -2111,12 +2113,17 @@ mod tests {
         });
     }
 
-    /// T9.2a: the default Preferences tab is "Application"; a failed
-    /// validation switches the window to the "Scanning" tab (from any
-    /// starting tab), while valid input keeps the current tab.
+    /// T9.5-G: the default Preferences tab is "Scanning" (first tab).
+    #[test]
+    fn default_prefs_tab_is_scanning() {
+        assert_eq!(PrefsTab::default(), PrefsTab::Scanning);
+    }
+
+    /// T9.2a: a failed validation switches the window to the "Scanning"
+    /// tab (from any starting tab), while valid input keeps the current
+    /// tab.
     #[test]
     fn tab_after_apply_switches_to_scanning_on_validation_error() {
-        assert_eq!(PrefsTab::default(), PrefsTab::Application);
         // Validation error: always the "Scanning" tab.
         assert_eq!(
             tab_after_apply(PrefsTab::Application, false),
