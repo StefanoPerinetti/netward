@@ -522,11 +522,14 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
 - [ ] T9.10 (opzionale, a rischio) Barra del titolo integrata su macOS (contenuto a tutta
       finestra e titolo trasparente) con lo spazio per i tre pulsanti del sistema; Windows
       e Linux restano con la barra nativa. Da fare solo se il resto e a posto
-- [ ] T9.5-D (da decidere con l'utente) Finestre Preferenze ed Esporta modali: oggi sono
-      `egui::Window` mobili e la finestra principale resta utilizzabile sotto. Proposta:
-      `egui::Modal` (sfondo oscurato, Esc chiude), titolo come intestazione interna con
-      linea sotto, nessuna chiusura con clic fuori dalle Preferenze (per non perdere la
-      bozza), Applica/Annulla come oggi; nessuna posizione da ricordare (sempre al centro)
+- [x] T9.5-D Finestre Preferenze ed Esporta modali (fatto in passi D1, D2, D3, D3b, D3c, E):
+      `egui::Modal` (sfondo oscurato), titolo come intestazione interna con linea sotto;
+      Preferenze: Esc annulla, clic sullo sfondo ignorato (non si perde la bozza), stessa
+      misura su ogni scheda, spazio per l'errore sempre riservato (3 righe), altezza legata
+      a quella della finestra con area scorrevole quando e bassa; Esporta: Esc, sfondo e
+      Annulla chiudono senza esportare, menu abilitato solo a scansione finita (E)
+- [ ] T9.5-F Messaggio d'errore di Preferenze ("stringa porte vuota") arriva dal core in
+      minuscolo e non tradotto: tradurlo nei `.toml` (it/en) e mostrarlo con l'iniziale maiuscola
 - [x] T9.6 Memorizzare dimensione e stato massimizzato della finestra nel file delle
       impostazioni e ripristinarli all'avvio; verificare che la dimensione entri nello
       schermo (altrimenti ridurla), con una dimensione minima; senza nuove dipendenze (non
