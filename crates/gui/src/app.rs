@@ -391,19 +391,33 @@ const PREFS_CONTENT_HEIGHT: f32 = 400.0;
 /// validation error wraps to three lines at the modal width (measured
 /// with the headless probe: two lines were exactly one line short).
 const PREFS_ERROR_SLOT_LINES: usize = 3;
-/// T9.5-D3b (fix to D3): maximum fraction of the app window height
-/// used by the Preferences tab content. With the default window
-/// (640 pt) the cap is 480 pt, more than the 392 pt natural height of
-/// the "Scanning" tab, so the content is never clipped on a normal
-/// window (with the old 0.6 cap it was 384 pt, less than 392).
-const PREFS_MAX_HEIGHT_FRACTION: f32 = 0.75;
+/// T9.5-D3c: fixed height of the Preferences modal outside the scrollable
+/// tab content area: title, separators, tab selector, the reserved error
+/// slot, the Apply/Cancel button row and the internal margins. Measured
+/// with a headless egui pass (real fonts) on a very tall virtual window
+/// (2000 pt), in Italian and English and on both tabs, once the egui area
+/// sizing has settled: 223.03 pt in every combination, rounded up to the
+/// next whole point.
+const PREFS_FIXED_HEIGHT: f32 = 224.0;
+/// T9.5-D3c: free space to leave between the modal and the window border,
+/// so the modal never touches the edges on a short window.
+const PREFS_WINDOW_MARGIN: f32 = 24.0;
+/// T9.5-D3c: below this height the tab content is not shrunk any more; it
+/// scrolls instead (the modal may then exceed the window on very short
+/// windows, which is preferable to an unreadable sliver of content).
+const PREFS_MIN_CONTENT_HEIGHT: f32 = 120.0;
 
-/// T9.5-D3b: height of the Preferences tab content for a given app
-/// window height: the fixed natural height (`PREFS_CONTENT_HEIGHT`),
-/// capped at `PREFS_MAX_HEIGHT_FRACTION` of the window height so the
-/// modal still fits on a short window. Pure function, tested.
+/// T9.5-D3c: height of the Preferences tab content for a given app window
+/// height. The content takes the window height minus the fixed modal
+/// chrome (`PREFS_FIXED_HEIGHT`) and the free border margin
+/// (`PREFS_WINDOW_MARGIN`), capped at the fixed natural height
+/// (`PREFS_CONTENT_HEIGHT`) and floored at `PREFS_MIN_CONTENT_HEIGHT`, so
+/// the whole modal (content + chrome) fits inside the window and scrolls
+/// when there is not enough room. Pure function, tested.
 fn prefs_content_height(window_height: f32) -> f32 {
-    PREFS_CONTENT_HEIGHT.min(window_height * PREFS_MAX_HEIGHT_FRACTION)
+    PREFS_CONTENT_HEIGHT
+        .min(window_height - PREFS_FIXED_HEIGHT - PREFS_WINDOW_MARGIN)
+        .max(PREFS_MIN_CONTENT_HEIGHT)
 }
 
 /// T9.6: window state to persist: the last "normal" inner size and the
@@ -1561,9 +1575,9 @@ impl App {
             // dimensions whichever tab is selected. `auto_shrink([false,
             // false])` makes the shorter "Application" tab fill the same
             // height (empty below); on a short app window the content
-            // scrolls instead of shrinking the window. T9.5-D3b: the cap
-            // is `PREFS_MAX_HEIGHT_FRACTION` of the window height (see
-            // `prefs_content_height`).
+            // scrolls instead of shrinking the window. T9.5-D3c: the height
+            // is the window height minus the fixed modal chrome and the
+            // border margin (see `prefs_content_height`).
             let content_height = prefs_content_height(ctx.content_rect().height());
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -2149,15 +2163,35 @@ mod tests {
         }
     }
 
-    /// T9.5-D3b: the tab content height is the fixed natural height
-    /// (400 pt) on a tall window, capped at 0.75 of the window height
-    /// on a short one: 640 -> 400 (480 capped to 400), 400 -> 300,
-    /// 2000 -> 400.
+    /// T9.5-D3c: the tab content height is the window height minus the
+    /// fixed modal chrome (`PREFS_FIXED_HEIGHT`) and the border margin
+    /// (`PREFS_WINDOW_MARGIN`), capped at `PREFS_CONTENT_HEIGHT` and
+    /// floored at `PREFS_MIN_CONTENT_HEIGHT`. The expected values are
+    /// written with the constants (not hand-computed numbers) so the test
+    /// stays valid if the constants change.
     #[test]
-    fn prefs_content_height_caps_at_fraction_of_window_height() {
-        assert_eq!(prefs_content_height(640.0), 400.0);
-        assert_eq!(prefs_content_height(400.0), 300.0);
-        assert_eq!(prefs_content_height(2000.0), 400.0);
+    fn prefs_content_height_fits_window_minus_fixed_chrome() {
+        // Very tall window: the content is the fixed natural height.
+        assert_eq!(prefs_content_height(2000.0), PREFS_CONTENT_HEIGHT);
+        // 640 pt: if the window minus chrome and margin still fits the
+        // natural height, the content is the natural height; otherwise it
+        // is the reduced value (never below the minimum).
+        let reduced_640 = 640.0 - PREFS_FIXED_HEIGHT - PREFS_WINDOW_MARGIN;
+        let expected_640 = if reduced_640 >= PREFS_CONTENT_HEIGHT {
+            PREFS_CONTENT_HEIGHT
+        } else {
+            reduced_640.max(PREFS_MIN_CONTENT_HEIGHT)
+        };
+        assert_eq!(prefs_content_height(640.0), expected_640);
+        // 510 pt: the content is the window minus chrome and margin (with
+        // the current constants it is between the minimum and the natural
+        // height, so neither cap nor floor applies).
+        assert_eq!(
+            prefs_content_height(510.0),
+            510.0 - PREFS_FIXED_HEIGHT - PREFS_WINDOW_MARGIN
+        );
+        // 300 pt: the window is too short, the content stays at the minimum.
+        assert_eq!(prefs_content_height(300.0), PREFS_MIN_CONTENT_HEIGHT);
     }
 
     #[test]
