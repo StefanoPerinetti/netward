@@ -321,6 +321,13 @@ fn theme_selected_label(choice: ThemeChoice) -> String {
     }
 }
 
+/// T9.5-E: the "Export..." menu entry is enabled only when the scan has
+/// finished and there are rows to export. A scan stopped with Stop still
+/// reaches `Finished`, so it stays exportable. Pure function, tested.
+fn export_enabled(phase: ScanPhase, has_rows: bool) -> bool {
+    phase == ScanPhase::Finished && has_rows
+}
+
 /// Etichetta mostrata dal selettore per l'impostazione corrente: la voce
 /// con codice uguale a `current`, oppure il valore grezzo se sconosciuto
 /// (la validazione avviene al momento dell'uso, in `detect_language`).
@@ -1258,15 +1265,19 @@ impl App {
         });
     }
 
-    /// Barra dei menu: "File > Esporta..." (disabilitato senza righe) e
-    /// "Strumenti > Preferenze...".
+    /// Menu bar: "File > Export..." (T9.5-E: enabled only when the scan
+    /// has finished and there are rows) and "Tools > Preferences...".
     fn show_menu_bar(&mut self, ui: &mut egui::Ui) {
         // In egui 0.38 `egui::menu::bar` e stato sostituito da `MenuBar`.
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(i18n::tr("gui_menu_file"), |ui| {
                 let has_rows = !self.state.rows.is_empty();
                 if ui
-                    .add_enabled(has_rows, egui::Button::new(i18n::tr("gui_menu_export")))
+                    .add_enabled(
+                        export_enabled(self.state.phase, has_rows),
+                        egui::Button::new(i18n::tr("gui_menu_export")),
+                    )
+                    .on_disabled_hover_text(i18n::tr("gui_menu_export_disabled_hint"))
                     .clicked()
                 {
                     self.export_open = true;
@@ -1811,6 +1822,18 @@ mod tests {
             assert_eq!(Column::Vendor.label(), "Vendor");
             assert_eq!(Column::Banner.label(), "Banner");
         });
+    }
+
+    /// T9.5-E: "Export..." is enabled only with a finished scan and rows
+    /// to export; every other phase stays disabled even with rows.
+    #[test]
+    fn export_enabled_only_when_finished_with_rows() {
+        for has_rows in [false, true] {
+            assert!(!export_enabled(ScanPhase::Idle, has_rows));
+            assert!(!export_enabled(ScanPhase::Running, has_rows));
+            assert!(!export_enabled(ScanPhase::Stopping, has_rows));
+            assert_eq!(export_enabled(ScanPhase::Finished, has_rows), has_rows);
+        }
     }
 
     /// T9.4b-D: the header title is uppercase and carries the sort arrow
