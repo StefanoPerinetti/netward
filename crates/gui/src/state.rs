@@ -369,8 +369,6 @@ impl AppState {
         self.status_severity = severity;
         self.status_message = message;
     }
-    // T9.9-C1: not used yet; used from T9.9-C2, remove this allow then.
-    #[allow(dead_code)]
     /// Shows the "no MAC found" hint in the status bar when
     /// `arp_hint_needed` is true (T9.9-C1): the message is merged with
     /// any existing one (" | ") and the severity is raised to at least

@@ -935,13 +935,30 @@ impl App {
     /// Applica gli eventi pendenti del worker allo stato, senza bloccare.
     /// Il worker viene preso in prestito temporaneo per evitare conflitti
     /// di borrow con `self.state`.
+    ///
+    /// T9.9-C2: when the phase transitions to `Finished` (also after a
+    /// Stop), the "no MAC found" hint is applied once, after the worker
+    /// has been put back.
     fn poll_events(&mut self) {
+        let was_finished = self.state.phase == ScanPhase::Finished;
         if let Some(mut worker) = self.worker.take() {
             for event in worker.poll(500) {
                 self.state.apply_event(event);
             }
             self.worker = Some(worker);
         }
+        if !was_finished && self.state.phase == ScanPhase::Finished {
+            self.apply_arp_hint_after_scan(cfg!(target_os = "macos"));
+        }
+    }
+
+    /// T9.9-C2: applies the "no MAC found" hint after a scan reaches
+    /// `Finished`. Separated from `poll_events` so the rule can be
+    /// unit-tested: the hint depends on the platform (`is_macos`) and on
+    /// whether an ARP table file is set in the preferences.
+    fn apply_arp_hint_after_scan(&mut self, is_macos: bool) {
+        self.state
+            .apply_arp_hint(!self.prefs.arp_file_text.trim().is_empty(), is_macos);
     }
 
     /// Validazione e avvio della scansione: ogni passo fallibile scrive
@@ -3438,5 +3455,74 @@ mod tests {
         assert_ne!(info, warning);
         assert_ne!(warning, error);
         assert_ne!(info, error);
+    }
+
+    /// T9.9-C2: builds an alive host (ping `Alive`) without any MAC
+    /// value, like the `host_con_testi` helper in the state.rs tests.
+    fn alive_host_without_mac(ip: &str) -> HostResult {
+        let mut values = std::collections::BTreeMap::new();
+        values.insert(
+            "ping".to_string(),
+            netward_core::result::FetchValue::Alive { rtt_ms: 1 },
+        );
+        HostResult {
+            ip: ip.parse().expect("valid test IP"),
+            values,
+        }
+    }
+
+    /// T9.9-C2: on macOS with no ARP file set, an alive host without a
+    /// MAC triggers the "no MAC found" hint: the status message contains
+    /// the translated text and the severity is at least Warning.
+    #[test]
+    fn apply_arp_hint_after_scan_shows_hint_on_macos_without_arp_file() {
+        i18n::with_language("en", || {
+            let hint = i18n::tr("gui_status_arp_hint");
+            let mut app = App::with_config_path(None);
+            app.state
+                .apply_event(netward_core::result::ScanEvent::HostDone(
+                    alive_host_without_mac("10.0.0.1"),
+                ));
+            app.apply_arp_hint_after_scan(true);
+            assert!(
+                app.state.status_message.contains(&hint),
+                "status: {}",
+                app.state.status_message
+            );
+            assert!(app.state.status_severity >= StatusSeverity::Warning);
+        });
+    }
+
+    /// T9.9-C2: off macOS the hint is never shown, even with an alive
+    /// host without a MAC and no ARP file set.
+    #[test]
+    fn apply_arp_hint_after_scan_no_hint_off_macos() {
+        i18n::with_language("en", || {
+            let mut app = App::with_config_path(None);
+            app.state
+                .apply_event(netward_core::result::ScanEvent::HostDone(
+                    alive_host_without_mac("10.0.0.1"),
+                ));
+            app.apply_arp_hint_after_scan(false);
+            assert!(app.state.status_message.is_empty());
+            assert_eq!(app.state.status_severity, StatusSeverity::Info);
+        });
+    }
+
+    /// T9.9-C2: with an ARP file set in the preferences the hint is not
+    /// shown, even on macOS.
+    #[test]
+    fn apply_arp_hint_after_scan_no_hint_when_arp_file_set() {
+        i18n::with_language("en", || {
+            let mut app = App::with_config_path(None);
+            app.prefs.arp_file_text = "/tmp/x.txt".to_string();
+            app.state
+                .apply_event(netward_core::result::ScanEvent::HostDone(
+                    alive_host_without_mac("10.0.0.1"),
+                ));
+            app.apply_arp_hint_after_scan(true);
+            assert!(app.state.status_message.is_empty());
+            assert_eq!(app.state.status_severity, StatusSeverity::Info);
+        });
     }
 }
