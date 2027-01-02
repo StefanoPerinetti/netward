@@ -501,7 +501,7 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       percentuale e conteggio a destra, al posto di `ProgressBar`; interruttore al posto
       della casella "Solo host vivi"; campo di ricerca con testo suggerimento invece
       dell'etichetta "Cerca:". Solo aspetto: nessuna logica nuova
-- [ ] T9.3b Gravita dei messaggi di stato (info, avviso, errore) con pallino colorato nella
+- [x] T9.3b Gravita dei messaggi di stato (fatto) (info, avviso, errore) con pallino colorato nella
       barra di stato: oggi `status_message` e una stringa unica, dello stesso colore per
       tutti (errore), scritta in una quindicina di punti e unita quando ce ne sono piu di
       uno (vince la gravita maggiore). Avviso: concorrenza ridotta; info: esportazione
@@ -542,19 +542,17 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       l'ultima colonna (`remainder`) non si salva; misura da `TableBody::widths()`
       (NON dal rettangolo dell'intestazione, che e la larghezza del testo)
 - [x] T9.8 Ordinamento predefinito con gli host vivi in cima; filtro "solo vivi" ben visibile
-- [ ] T9.9 macOS 27: MAC e Vendor vuoti per tutti gli host vivi. Decisione dell'utente
-      (2027-01-01): avviso + campo "File tabella ARP" nelle Preferenze. Passi:
-      - [ ] T9.9-A collegamento: `Preferences.arp_file_text` (vuoto = tabella di sistema),
-            `Settings.arp_file`, `to_config` -> `ScanConfig.arp_file`
-      - [ ] T9.9-B Preferenze (scheda Scansione): riga "File tabella ARP" con campo, pulsante
-            Sfoglia (rfd) e validazione (il file deve esistere ed essere un file);
-            attenzione all'altezza del modale (la scheda cresce di circa 38 pt)
-      - [ ] T9.9-C avviso a fine scansione (solo macOS): funzione pura
-            `arp_hint_needed(...)`, gravita Warning, testo `gui_status_arp_hint`
-      - chiavi it/en gia presenti: `gui_prefs_arp_file`, `_hint`, `_browse`,
-        `gui_prefs_err_arp_file_missing`, `gui_status_arp_hint`
-      - nota: `it.toml` e tutto ASCII (niente accenti: "e" per "e'", "piu"); valutare una
-        passata di accenti corretti in una fase a parte
+- [x] T9.9 macOS 27: MAC e Vendor vuoti per tutti gli host vivi. Decisione dell'utente
+      (2027-01-01): avviso + campo "File tabella ARP" nelle Preferenze. Fatto in passi:
+      A (dati: `Preferences.arp_file_text`, `Settings.arp_file`, `ScanConfig.arp_file`),
+      B1 (`validate_arp_file`), B2 (riga con Sfoglia nella scheda Scansione), B3 (altezza
+      predefinita della finestra 700 + test di coerenza), C1/C2 (avviso a fine scansione,
+      solo macOS, solo senza file ARP e con host vivi senza MAC), D (doppio tooltip sulla
+      barra di stato: `egui` mostra gia il testo completo se troncato), E (`~` espanso nel
+      percorso del file ARP)
+      - nota: `it.toml` e tutto ASCII (niente accenti): vedi T5.5c
+      - ritocco possibile: barra di scorrimento delle Preferenze sempre visibile quando serve
+        (su macOS e a scomparsa e una riga sotto il bordo non si nota)
 
 ## Fase 10: nuove funzionalita
 
