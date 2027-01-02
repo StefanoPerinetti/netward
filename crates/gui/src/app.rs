@@ -1456,16 +1456,17 @@ impl App {
             } else {
                 // The bottom panel grows with its content: a long status
                 // message (errors, warnings) would wrap and push the table
-                // up, so it is truncated to one line with "...". The full
-                // text shows as a tooltip on hover, only when elided.
+                // up, so it is truncated to one line with "...". egui shows
+                // the full text as a tooltip on hover, only when elided
+                // (`show_tooltip_when_elided` is on by default), so no
+                // explicit `on_hover_text` is needed here (T9.9-D).
                 // An 8 pt dot in the severity color comes first (T9.3b);
                 // the horizontal layout centers it with the text.
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
-                ui.add(egui::Label::new(egui::RichText::new(msg).color(text_color)).truncate())
-                    .on_hover_text(msg);
+                ui.add(egui::Label::new(egui::RichText::new(msg).color(text_color)).truncate());
             }
         });
     }
