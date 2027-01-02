@@ -174,9 +174,14 @@ impl Preferences {
             ));
         }
         self.validate_retries()?;
-        // Errore delle porte tradotto nella lingua in uso (T7.3).
-        let ports =
-            ports_spec::parse_ports(&self.ports_text).map_err(|e| i18n::describe_port_error(&e))?;
+        // T9.5-F: the port error is wrapped in a translated sentence
+        // that names the Ports field; the core detail goes in {detail}.
+        let ports = ports_spec::parse_ports(&self.ports_text).map_err(|e| {
+            i18n::tr_args(
+                "gui_prefs_err_ports",
+                &[("detail", &i18n::describe_port_error(&e))],
+            )
+        })?;
         let probe_ports = self.probe_ports_for()?;
         // T9.9-A: a non-empty ARP file text becomes `ScanConfig::arp_file`;
         // an empty (or spaces-only) text leaves it as None (system table).
@@ -248,8 +253,13 @@ impl Preferences {
             Err(ports_spec::PortParseError::Empty) => {
                 Err(i18n::tr("gui_prefs_err_probe_ports_empty"))
             }
-            // Altri errori tradotti nella lingua in uso (T7.3).
-            Err(e) => Err(i18n::describe_port_error(&e)),
+            // T9.5-F: other errors are wrapped in a translated sentence
+            // that names the Detection ports field; the core detail goes
+            // in {detail}.
+            Err(e) => Err(i18n::tr_args(
+                "gui_prefs_err_probe_ports",
+                &[("detail", &i18n::describe_port_error(&e))],
+            )),
         }
     }
 
@@ -1264,6 +1274,77 @@ mod tests {
                     MAX_RETRY_TIMEOUT_MS
                 )
             );
+        });
+    }
+
+    /// T9.5-F: an empty ports_text produces an error that names the
+    /// Ports field and includes the core detail, in both languages.
+    #[test]
+    fn to_config_empty_ports_text_names_the_field() {
+        i18n::with_language("en", || {
+            let p = Preferences {
+                ports_text: String::new(),
+                ..Preferences::default()
+            };
+            let err = p.to_config().expect_err("expected error");
+            assert!(err.contains("Invalid Ports field"), "msg: {err}");
+            assert!(err.contains("port string is empty"), "msg: {err}");
+        });
+        i18n::with_language("it", || {
+            let p = Preferences {
+                ports_text: String::new(),
+                ..Preferences::default()
+            };
+            let err = p.to_config().expect_err("expected error");
+            assert!(err.contains("Campo Porte non valido"), "msg: {err}");
+            assert!(err.contains("stringa porte vuota"), "msg: {err}");
+        });
+    }
+
+    /// T9.5-F: ports_text "0" produces an error that names the Ports
+    /// field and mentions the invalid value.
+    #[test]
+    fn to_config_zero_port_names_the_field() {
+        i18n::with_language("en", || {
+            let p = Preferences {
+                ports_text: "0".to_string(),
+                ..Preferences::default()
+            };
+            let err = p.to_config().expect_err("expected error");
+            assert!(err.contains("Invalid Ports field"), "msg: {err}");
+            assert!(err.contains('0'), "msg: {err}");
+        });
+    }
+
+    /// T9.5-F: an invalid probe ports text with tcp_probe enabled
+    /// produces an error that names the Detection ports field and
+    /// includes the core detail.
+    #[test]
+    fn to_config_invalid_probe_ports_names_the_field() {
+        i18n::with_language("en", || {
+            let p = Preferences {
+                tcp_probe: true,
+                probe_ports_text: "abc".to_string(),
+                ..Preferences::default()
+            };
+            let err = p.to_config().expect_err("expected error");
+            assert!(err.contains("Invalid Detection ports field"), "msg: {err}");
+            assert!(err.contains("abc"), "msg: {err}");
+        });
+    }
+
+    /// T9.5-F: an empty probe ports text with tcp_probe enabled keeps
+    /// the dedicated "empty" message (unchanged).
+    #[test]
+    fn to_config_empty_probe_ports_keeps_empty_message() {
+        i18n::with_language("en", || {
+            let p = Preferences {
+                tcp_probe: true,
+                probe_ports_text: String::new(),
+                ..Preferences::default()
+            };
+            let err = p.to_config().expect_err("expected error");
+            assert_eq!(err, i18n::tr("gui_prefs_err_probe_ports_empty"));
         });
     }
 
