@@ -181,11 +181,16 @@ impl Preferences {
         // T9.9-A: a non-empty ARP file text becomes `ScanConfig::arp_file`;
         // an empty (or spaces-only) text leaves it as None (system table).
         // The file is NOT checked for existence here.
+        // T9.9-E: a leading "~" is expanded to the home directory; the
+        // stored preference text keeps the tilde as the user wrote it.
         let arp_file = self.arp_file_text.trim();
         let arp_file = if arp_file.is_empty() {
             None
         } else {
-            Some(PathBuf::from(arp_file))
+            Some(PathBuf::from(expand_home(
+                arp_file,
+                home_dir_from_env().as_deref(),
+            )))
         };
         Ok(ScanConfig {
             max_concurrency: self.threads,
@@ -260,7 +265,10 @@ impl Preferences {
         if path.is_empty() {
             return Ok(());
         }
-        let is_file = std::fs::metadata(path).map(|m| m.is_file());
+        // T9.9-E: the existence check uses the expanded path, but the
+        // error message keeps the path as the user wrote it.
+        let expanded = expand_home(path, home_dir_from_env().as_deref());
+        let is_file = std::fs::metadata(&expanded).map(|m| m.is_file());
         match is_file {
             Ok(true) => Ok(()),
             _ => Err(i18n::tr_args(
@@ -269,6 +277,42 @@ impl Preferences {
             )),
         }
     }
+}
+
+/// T9.9-E: expands a leading "~" in `path` to the home directory
+/// `home`. Pure function: the caller passes the home directory.
+/// Rules:
+/// - `path == "~"` and home is Some(non-empty) -> home;
+/// - `path` starts with "~/" (or "~\\" on Windows) and home is
+///   Some(non-empty) -> home + separator + the rest, without a
+///   doubled separator (a trailing separator on home is not
+///   repeated);
+/// - any other case (no tilde, "~user/...", home None or empty) ->
+///   `path` unchanged.
+pub(crate) fn expand_home(path: &str, home: Option<&str>) -> String {
+    let Some(home) = home.filter(|h| !h.is_empty()) else {
+        return path.to_string();
+    };
+    if path == "~" {
+        return home.to_string();
+    }
+    // Drop trailing separators from home to avoid doubling them.
+    let home_trimmed = home.trim_end_matches(['/', '\\']);
+    if let Some(rest) = path.strip_prefix("~/") {
+        return format!("{home_trimmed}/{rest}");
+    }
+    if let Some(rest) = path.strip_prefix("~\\") {
+        return format!("{home_trimmed}\\{rest}");
+    }
+    path.to_string()
+}
+
+/// T9.9-E: home directory from the environment: `HOME` (macOS/Linux),
+/// falling back to `USERPROFILE` (Windows). None when neither is set.
+fn home_dir_from_env() -> Option<String> {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
 }
 
 /// Elenco di porte unito da virgole (testo per il campo delle preferenze).
@@ -2137,5 +2181,77 @@ mod tests {
         s.apply_arp_hint(false, true);
         assert_eq!(s.phase, phase_before);
         assert_eq!(s.rows.len(), rows_before);
+    }
+
+    /// T9.9-E: "~" alone becomes the home directory; "~/arp.txt" is
+    /// joined with the home directory.
+    #[test]
+    fn expand_home_expands_tilde_with_explicit_home() {
+        assert_eq!(expand_home("~", Some("/Users/x")), "/Users/x");
+        assert_eq!(
+            expand_home("~/arp.txt", Some("/Users/x")),
+            "/Users/x/arp.txt"
+        );
+    }
+
+    /// T9.9-E: a home directory with a trailing separator does not
+    /// produce a doubled separator.
+    #[test]
+    fn expand_home_does_not_double_trailing_separator() {
+        assert_eq!(
+            expand_home("~/arp.txt", Some("/Users/x/")),
+            "/Users/x/arp.txt"
+        );
+        assert_eq!(
+            expand_home("~\\arp.txt", Some("C:\\Users\\x\\")),
+            "C:\\Users\\x\\arp.txt"
+        );
+    }
+
+    /// T9.9-E: paths without a leading "~" are left unchanged.
+    #[test]
+    fn expand_home_leaves_plain_paths_unchanged() {
+        assert_eq!(expand_home("/tmp/a.txt", Some("/Users/x")), "/tmp/a.txt");
+    }
+
+    /// T9.9-E: "~user/..." is not expanded (only "~" and "~/" count).
+    #[test]
+    fn expand_home_leaves_tilde_user_unchanged() {
+        assert_eq!(expand_home("~bob/a", Some("/Users/x")), "~bob/a");
+    }
+
+    /// T9.9-E: with home None or empty the path is left unchanged.
+    #[test]
+    fn expand_home_without_home_is_unchanged() {
+        assert_eq!(expand_home("~/arp.txt", None), "~/arp.txt");
+        assert_eq!(expand_home("~/arp.txt", Some("")), "~/arp.txt");
+        assert_eq!(expand_home("~", None), "~");
+        assert_eq!(expand_home("~", Some("")), "~");
+    }
+
+    /// T9.9-E: `to_config` expands "~/arp.txt" when HOME is set in the
+    /// test process; the result must not start with "~". When HOME is
+    /// not set the test is skipped (it would depend on the
+    /// environment); `expand_home` is tested directly above.
+    #[test]
+    fn to_config_expands_tilde_arp_file_when_home_is_set() {
+        let Ok(home) = std::env::var("HOME") else {
+            return; // environment-dependent: skip, expand_home is tested directly
+        };
+        if home.is_empty() {
+            return;
+        }
+        let p = Preferences {
+            arp_file_text: "~/arp.txt".to_string(),
+            ..Preferences::default()
+        };
+        let cfg = p.to_config().expect("valido");
+        let path = cfg.arp_file.expect("arp file set");
+        let text = path.to_string_lossy().into_owned();
+        assert!(!text.starts_with('~'), "path: {text}");
+        assert_eq!(
+            text,
+            format!("{}/arp.txt", home.trim_end_matches(['/', '\\']))
+        );
     }
 }
