@@ -528,8 +528,10 @@ Le bozze grafiche (tre look) sono nella canvas "Netward GUI: look options".
       misura su ogni scheda, spazio per l'errore sempre riservato (3 righe), altezza legata
       a quella della finestra con area scorrevole quando e bassa; Esporta: Esc, sfondo e
       Annulla chiudono senza esportare, menu abilitato solo a scansione finita (E)
-- [ ] T9.5-F Messaggio d'errore di Preferenze ("stringa porte vuota") arriva dal core in
-      minuscolo e non tradotto: tradurlo nei `.toml` (it/en) e mostrarlo con l'iniziale maiuscola
+- [ ] T9.5-F Errori dei campi porte nelle Preferenze: arrivano dal core in stile CLI (minuscolo,
+      senza punto, senza dire di quale campo: es. "stringa porte vuota"). Nelle Preferenze
+      vanno inseriti in una frase che nomina il campo: chiavi `gui_prefs_err_ports` e
+      `gui_prefs_err_probe_ports` (segnaposto `{detail}`), gia nei file it/en
 - [x] T9.6 Memorizzare dimensione e stato massimizzato della finestra nel file delle
       impostazioni e ripristinarli all'avvio; verificare che la dimensione entri nello
       schermo (altrimenti ridurla), con una dimensione minima; senza nuove dipendenze (non
